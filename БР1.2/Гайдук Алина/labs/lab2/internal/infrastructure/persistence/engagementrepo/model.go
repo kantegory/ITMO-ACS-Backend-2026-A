@@ -44,6 +44,7 @@ func (savedRecipeRow) TableName() string {
 	return savedRecipesTable
 }
 
+// структура таблицы с ивентами
 type outboxEventRow struct {
 	EventID       string `gorm:"primaryKey;size:64"`
 	EventType     string `gorm:"not null;size:128;index"`

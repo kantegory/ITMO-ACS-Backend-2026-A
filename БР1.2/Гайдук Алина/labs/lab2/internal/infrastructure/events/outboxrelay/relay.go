@@ -44,6 +44,7 @@ func Start(ctx context.Context, store Store, publisher Publisher, interval time.
 	}()
 }
 
+// одна итерация обработки
 func relayOnce(ctx context.Context, store Store, publisher Publisher, batchSize int) {
 	events, err := store.PendingOutboxEvents(ctx, batchSize)
 	if err != nil {

@@ -28,6 +28,7 @@ type Delivery struct {
 	Body       []byte
 }
 
+// Создание клиента
 func Dial(url, exchange string) (*Client, error) {
 	url = strings.TrimSpace(url)
 	exchange = strings.TrimSpace(exchange)
@@ -120,6 +121,7 @@ func (c *Client) Close() error {
 	return nil
 }
 
+// публикация с ретраем
 func (c *Client) PublishJSON(ctx context.Context, routingKey string, body any) error {
 	payload, err := json.Marshal(body)
 	if err != nil {
@@ -141,6 +143,7 @@ func (c *Client) PublishJSON(ctx context.Context, routingKey string, body any) e
 	return nil
 }
 
+// низкоуровневая публикация
 func (c *Client) publishLocked(ctx context.Context, routingKey string, payload []byte) error {
 	if c.channel == nil {
 		return errors.New("rabbitmq channel is closed")
@@ -183,6 +186,7 @@ func (c *Client) publishLocked(ctx context.Context, routingKey string, payload [
 	return nil
 }
 
+// чтение возвратов
 func drainReturns(returns <-chan amqp.Return) []amqp.Return {
 	out := make([]amqp.Return, 0)
 	for {
@@ -211,6 +215,7 @@ func (c *Client) StartConsumer(ctx context.Context, queueName string, routingKey
 	return nil
 }
 
+// настройка очереди
 func (c *Client) startDeliveriesLocked(queueName string, routingKeys []string) (<-chan amqp.Delivery, amqp.Queue, error) {
 	queue, err := c.channel.QueueDeclare(
 		queueName,
@@ -265,6 +270,7 @@ func (c *Client) startDeliveriesLocked(queueName string, routingKeys []string) (
 	return deliveries, queue, nil
 }
 
+// цикл с переподключением
 func (c *Client) consumeLoop(ctx context.Context, queueName string, routingKeys []string, handler func(context.Context, Delivery) error, deliveries <-chan amqp.Delivery, activeQueue string) {
 	for {
 		if c.consumeDeliveries(ctx, handler, deliveries, activeQueue) {
@@ -300,6 +306,7 @@ func (c *Client) consumeLoop(ctx context.Context, queueName string, routingKeys 
 	}
 }
 
+// обработка сообщений
 func (c *Client) consumeDeliveries(ctx context.Context, handler func(context.Context, Delivery) error, deliveries <-chan amqp.Delivery, queueName string) bool {
 	for {
 		select {
@@ -319,6 +326,7 @@ func (c *Client) consumeDeliveries(ctx context.Context, handler func(context.Con
 	}
 }
 
+// переподключение
 func (c *Client) reconnectLocked() error {
 	if c.channel != nil {
 		_ = c.channel.Close()
