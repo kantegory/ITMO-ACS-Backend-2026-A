@@ -29,8 +29,8 @@ func (r *BookingRepository) IsTableBusy(tableID int, date, start, end string) (b
 
 func (r *BookingRepository) GetBusyTableIDs(resID int, date string, startTime string, endTime string) ([]int, error) {
 	var ids []int
-	query := "SELECT table_id FROM bookings WHERE restaurant_id = $1 AND booking_date = $2 AND status != 'cancelled'"
-	err := r.db.Select(&ids, query, resID, date)
+	query := "SELECT table_id FROM bookings WHERE restaurant_id = $1 AND booking_date = $2 AND (start_time >= $3 AND end_time >= $3 OR end_time <= $4 AND end_time <= $4) AND status != 'cancelled'"
+	err := r.db.Select(&ids, query, resID, date, startTime, endTime)
 	if err != nil {
 		return nil, err
 	}
