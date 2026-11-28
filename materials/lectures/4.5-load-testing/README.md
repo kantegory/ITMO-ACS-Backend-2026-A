@@ -23,6 +23,7 @@
 
 ## Документация и полезные ссылки
 
+- Демо-стенд к лекции (k6, Locust, Artillery, HPA, fault injection): [34_load_testing_example](https://github.com/kantegory/mentoring/tree/master/34_load_testing_example)
 - Разбор реального кейса оптимизации: [Оптимизация работы эндпоинта](https://blog.kantegory.me/endpoint-optimization)
 - Grafana k6: https://grafana.com/docs/k6/latest/
 - Locust: https://docs.locust.io/
