@@ -41,5 +41,5 @@ app.use('/api/v1/conversations', proxy(MESSAGING_SERVICE_URL));
 app.use('/api/v1/reviews', proxy(REVIEW_SERVICE_URL));
 
 app.listen(APP_PORT, APP_HOST, () => {
-    console.log(`[api-gateway] running on ${APP_HOST}:${APP_PORT}`);
+    console.log(`[api-gateway] running on ${APP_HOST}:${APP_PORT}, version ${process.env.APP_VERSION || "dev"}`);
 });
