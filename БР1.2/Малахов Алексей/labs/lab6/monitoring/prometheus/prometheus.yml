@@ -1,0 +1,66 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # node-exporter работает в сети хоста
+  - job_name: node
+    static_configs:
+      - targets: ["host.docker.internal:9100"]
+        labels:
+          instance: vps
+
+  # HTTP-healthcheck микросервисов: GET /health должен вернуть 2xx
+  - job_name: health
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets:
+          - http://api-gateway:8000/health
+          - http://auth-service:3001/health
+          - http://user-service:3002/health
+          - http://property-service:3003/health
+          - http://rental-service:3004/health
+          - http://messaging-service:3005/health
+          - http://review-service:3006/health
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - source_labels: [__param_target]
+        regex: 'http://([^:]+):.*'
+        target_label: service
+      - target_label: __address__
+        replacement: blackbox:9115
+
+  # инфраструктура: проверка, что порт открыт
+  - job_name: health-tcp
+    metrics_path: /probe
+    params:
+      module: [tcp_connect]
+    static_configs:
+      - targets: ["db:5432", "rabbitmq:5672"]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - source_labels: [__param_target]
+        regex: '([^:]+):.*'
+        target_label: service
+      - target_label: __address__
+        replacement: blackbox:9115

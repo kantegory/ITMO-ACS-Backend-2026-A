@@ -1,0 +1,53 @@
+- name: Доступ к node-exporter из docker-сетей (снаружи порт закрыт)
+  community.general.ufw:
+    rule: allow
+    port: "9100"
+    proto: tcp
+    from_ip: "{{ docker_subnet }}"
+
+- name: Каталог мониторинга
+  ansible.builtin.file:
+    path: "{{ monitoring_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Конфиги стека
+  ansible.builtin.copy:
+    src: "{{ monitoring_src }}"
+    dest: "{{ monitoring_dir }}/"
+    mode: preserve
+    directory_mode: "0755"
+  notify: Restart monitoring
+
+- name: Пароль Grafana в .env
+  ansible.builtin.copy:
+    dest: "{{ monitoring_dir }}/.env"
+    content: "GRAFANA_ADMIN_PASSWORD={{ vault_grafana_admin_password }}\n"
+    mode: "0600"
+  no_log: true
+
+- name: Запустить стек
+  ansible.builtin.command: docker compose up -d --remove-orphans
+  args:
+    chdir: "{{ monitoring_dir }}"
+  register: up
+  changed_when: up.stderr is search('Started|Created|Recreated|Pulled')
+
+- name: Применить изменённые конфиги
+  ansible.builtin.meta: flush_handlers
+
+- name: Дождаться, пока все healthcheck-и будут в Prometheus
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:9090/api/v1/query?query=probe_success"
+    return_content: true
+  register: probes
+  retries: 20
+  delay: 6
+  until: >-
+    probes.json.data.result | length == 9 and
+    probes.json.data.result | map(attribute='value') | map('last') | select('equalto', '1') | list | length == 9
+  changed_when: false
+
+- name: Результат healthcheck
+  ansible.builtin.debug:
+    msg: "{{ probes.json.data.result | map(attribute='metric.service') | zip(probes.json.data.result | map(attribute='value') | map('last')) | map('join', ' = ') | list }}"
