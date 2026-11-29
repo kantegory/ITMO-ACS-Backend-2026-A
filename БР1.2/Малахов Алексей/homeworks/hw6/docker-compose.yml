@@ -1,0 +1,182 @@
+# Compose for CI/CD deploy (ДЗ6): images are built in GitHub Actions
+# and pulled from GHCR, IMAGE_TAG = commit SHA (set by the workflow).
+# Based on labs/lab4/docker-compose.yml.
+# Differences from ЛР3:
+#   * secrets come from .env (not committed), see .env.example;
+#   * no service ports are published to the internet — only api-gateway
+#     listens on 127.0.0.1:8000 and is exposed through nginx (reverse proxy);
+#   * RabbitMQ management UI is bound to localhost (reach it via SSH tunnel);
+#   * container logs are size-limited, small VPS disk.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-service-env: &service-env
+  APP_HOST: 0.0.0.0
+  APP_API_PREFIX: /api/v1
+  DB_HOST: db
+  DB_PORT: 5432
+  DB_NAME: ${POSTGRES_DB}
+  DB_USER: ${POSTGRES_USER}
+  DB_PASSWORD: ${POSTGRES_PASSWORD}
+  JWT_SECRET_KEY: ${JWT_SECRET_KEY}
+  SERVICE_TOKEN: ${SERVICE_TOKEN}
+  RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging: *logging
+    networks: [app-network]
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    ports:
+      - "127.0.0.1:15672:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+    logging: *logging
+    networks: [app-network]
+
+  auth-service:
+    image: ghcr.io/alexzomai/rental-auth-service:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      APP_PORT: 3001
+      JWT_ACCESS_TOKEN_LIFETIME: 300
+      JWT_REFRESH_TOKEN_LIFETIME: 604800
+      USER_SERVICE_URL: http://user-service:3002/api/v1
+    depends_on:
+      db: { condition: service_healthy }
+    logging: *logging
+    networks: [app-network]
+
+  user-service:
+    image: ghcr.io/alexzomai/rental-user-service:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      APP_PORT: 3002
+      REVIEW_SERVICE_URL: http://review-service:3006/api/v1
+    depends_on:
+      db: { condition: service_healthy }
+    logging: *logging
+    networks: [app-network]
+
+  property-service:
+    image: ghcr.io/alexzomai/rental-property-service:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      APP_PORT: 3003
+      USER_SERVICE_URL: http://user-service:3002/api/v1
+      REVIEW_SERVICE_URL: http://review-service:3006/api/v1
+    depends_on:
+      db: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    logging: *logging
+    networks: [app-network]
+
+  rental-service:
+    image: ghcr.io/alexzomai/rental-rental-service:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      APP_PORT: 3004
+      USER_SERVICE_URL: http://user-service:3002/api/v1
+      PROPERTY_SERVICE_URL: http://property-service:3003/api/v1
+    depends_on:
+      db: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    logging: *logging
+    networks: [app-network]
+
+  messaging-service:
+    image: ghcr.io/alexzomai/rental-messaging-service:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      APP_PORT: 3005
+      USER_SERVICE_URL: http://user-service:3002/api/v1
+    depends_on:
+      db: { condition: service_healthy }
+    logging: *logging
+    networks: [app-network]
+
+  review-service:
+    image: ghcr.io/alexzomai/rental-review-service:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      APP_PORT: 3006
+      RENTAL_SERVICE_URL: http://rental-service:3004/api/v1
+      PROPERTY_SERVICE_URL: http://property-service:3003/api/v1
+      USER_SERVICE_URL: http://user-service:3002/api/v1
+    depends_on:
+      db: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    logging: *logging
+    networks: [app-network]
+
+  api-gateway:
+    image: ghcr.io/alexzomai/rental-api-gateway:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      APP_PORT: 8000
+      APP_HOST: 0.0.0.0
+      APP_VERSION: ${IMAGE_TAG:-latest}
+      AUTH_SERVICE_URL: http://auth-service:3001
+      USER_SERVICE_URL: http://user-service:3002
+      PROPERTY_SERVICE_URL: http://property-service:3003
+      RENTAL_SERVICE_URL: http://rental-service:3004
+      MESSAGING_SERVICE_URL: http://messaging-service:3005
+      REVIEW_SERVICE_URL: http://review-service:3006
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      - auth-service
+      - user-service
+      - property-service
+      - rental-service
+      - messaging-service
+      - review-service
+    logging: *logging
+    networks: [app-network]
+
+volumes:
+  db-data:
+  rabbitmq-data:
+
+networks:
+  app-network:
+    driver: bridge

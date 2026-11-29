@@ -24,7 +24,11 @@ const proxy = (target) => createProxyMiddleware({
 });
 
 // Liveness probe for nginx / docker healthcheck.
-app.get('/health', (_req, res) => res.json({ status: 'ok', service: 'api-gateway' }));
+app.get('/health', (_req, res) => res.json({
+    status: 'ok',
+    service: 'api-gateway',
+    version: process.env.APP_VERSION || 'dev',
+}));
 
 app.use('/api/v1/auth', proxy(AUTH_SERVICE_URL));
 app.use('/api/v1/profile', proxy(USER_SERVICE_URL));
