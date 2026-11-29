@@ -19,6 +19,16 @@ class App {
         this.app.use(cors());
         this.app.use(express.json());
 
+        // healthcheck для мониторинга (ЛР6): сервис жив и БД отвечает
+        this.app.get('/health', async (_req, res) => {
+            try {
+                await dataSource.query('SELECT 1');
+                res.json({ status: 'ok', service: 'property-service', db: 'up' });
+            } catch {
+                res.status(503).json({ status: 'error', service: 'property-service', db: 'down' });
+            }
+        });
+
         useExpressServer(this.app, {
             routePrefix: SETTINGS.APP_API_PREFIX,
             controllers: [PropertyController, FavoriteController, InternalPropertyController],
