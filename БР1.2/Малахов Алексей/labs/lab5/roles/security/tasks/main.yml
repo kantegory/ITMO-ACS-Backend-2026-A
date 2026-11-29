@@ -1,0 +1,43 @@
+- name: Ключи администраторов для root
+  ansible.posix.authorized_key:
+    user: root
+    key: "{{ item }}"
+    state: present
+  loop: "{{ admin_ssh_keys }}"
+
+- name: SSH только по ключу
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/00-hardening.conf
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin prohibit-password
+    mode: "0644"
+    validate: sshd -t -f %s
+  notify: Reload ssh
+
+- name: Убрать PasswordAuthentication yes из cloud-init
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config.d/50-cloud-init.conf
+    regexp: '^PasswordAuthentication'
+    line: PasswordAuthentication no
+  failed_when: false
+  notify: Reload ssh
+
+- name: Установить ufw
+  ansible.builtin.apt:
+    name: ufw
+    state: present
+
+- name: Разрешить SSH, HTTP, HTTPS
+  community.general.ufw:
+    rule: allow
+    port: "{{ item }}"
+    proto: tcp
+  loop: ["22", "80", "443"]
+
+- name: Включить ufw (по умолчанию входящие запрещены)
+  community.general.ufw:
+    state: enabled
+    policy: deny
+    direction: incoming

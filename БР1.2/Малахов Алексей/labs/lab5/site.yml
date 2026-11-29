@@ -1,0 +1,27 @@
+- name: Настройка сервера и развёртывание приложения
+  hosts: app_servers
+  become: true
+
+  roles:
+    - common       # пакеты, часовой пояс, swap
+    - security     # SSH только по ключу, ufw
+    - docker       # Docker Engine + compose plugin
+    - deploy_user  # пользователь для CI/CD
+    - app          # .env, docker-compose.yml, запуск контейнеров
+    - nginx        # reverse proxy + Let's Encrypt
+
+  post_tasks:
+    - name: Проверка, что приложение отвечает снаружи
+      ansible.builtin.uri:
+        url: "https://{{ app_domain }}/health"
+        return_content: true
+      register: health
+      retries: 12
+      delay: 5
+      until: health.status == 200
+      delegate_to: localhost
+      become: false
+
+    - name: Ответ /health
+      ansible.builtin.debug:
+        var: health.json

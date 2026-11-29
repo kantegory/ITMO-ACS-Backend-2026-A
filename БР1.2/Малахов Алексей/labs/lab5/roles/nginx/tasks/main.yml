@@ -1,0 +1,77 @@
+- name: Установить nginx и certbot
+  ansible.builtin.apt:
+    name: [nginx, certbot]
+    state: present
+
+- name: Каталог для проверки Let's Encrypt
+  ansible.builtin.file:
+    path: /var/www/certbot
+    state: directory
+    mode: "0755"
+
+- name: Убрать сайт по умолчанию
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: Reload nginx
+
+- name: Есть ли уже сертификат
+  ansible.builtin.stat:
+    path: "/etc/letsencrypt/live/{{ app_domain }}/fullchain.pem"
+  register: cert
+
+- name: Конфиг сайта
+  ansible.builtin.template:
+    src: rental.conf.j2
+    dest: /etc/nginx/sites-available/rental.conf
+    mode: "0644"
+  vars:
+    tls_ready: "{{ cert.stat.exists }}"
+  notify: Reload nginx
+
+- name: Включить сайт
+  ansible.builtin.file:
+    src: /etc/nginx/sites-available/rental.conf
+    dest: /etc/nginx/sites-enabled/rental.conf
+    state: link
+  notify: Reload nginx
+
+- name: Проверить конфиг nginx
+  ansible.builtin.command: nginx -t
+  changed_when: false
+
+- name: Применить конфиг до выпуска сертификата
+  ansible.builtin.meta: flush_handlers
+
+- name: Выпуск сертификата (первый запуск)
+  when: not cert.stat.exists
+  block:
+    - name: certbot certonly --webroot
+      ansible.builtin.command: >-
+        certbot certonly --webroot -w /var/www/certbot
+        -d {{ app_domain }} --agree-tos --register-unsafely-without-email --non-interactive
+      args:
+        creates: "/etc/letsencrypt/live/{{ app_domain }}/fullchain.pem"
+
+    - name: Конфиг сайта с HTTPS
+      ansible.builtin.template:
+        src: rental.conf.j2
+        dest: /etc/nginx/sites-available/rental.conf
+        mode: "0644"
+      vars:
+        tls_ready: true
+      notify: Reload nginx
+
+- name: Перезагружать nginx после продления сертификата
+  ansible.builtin.copy:
+    dest: /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
+    content: |
+      #!/bin/sh
+      systemctl reload nginx
+    mode: "0755"
+
+- name: nginx запущен
+  ansible.builtin.service:
+    name: nginx
+    state: started
+    enabled: true
