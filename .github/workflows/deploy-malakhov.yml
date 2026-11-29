@@ -1,0 +1,110 @@
+# ДЗ6 (Малахов Алексей, БР1.2): автодеплой бэкенда на VPS.
+# push в main -> сборка образов -> GHCR -> docker compose pull/up на сервере.
+# Работает только в форке alexzomai, в других репозиториях джобы пропускаются.
+
+name: deploy-malakhov
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "БР1.2/Малахов Алексей/labs/lab4/services/**"
+      - "БР1.2/Малахов Алексей/homeworks/hw6/docker-compose.yml"
+      - ".github/workflows/deploy-malakhov.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-malakhov
+  cancel-in-progress: false
+
+env:
+  APP_DIR: "БР1.2/Малахов Алексей"
+  REGISTRY: ghcr.io/alexzomai
+  IMAGE_TAG: ${{ github.sha }}
+
+jobs:
+  build:
+    if: github.repository == 'alexzomai/ITMO-ACS-Backend-2026-A'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        service:
+          - api-gateway
+          - auth-service
+          - user-service
+          - property-service
+          - rental-service
+          - messaging-service
+          - review-service
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ env.APP_DIR }}/labs/lab4/services/${{ matrix.service }}
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/rental-${{ matrix.service }}:${{ env.IMAGE_TAG }}
+            ${{ env.REGISTRY }}/rental-${{ matrix.service }}:latest
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    environment:
+      name: production
+      url: https://48-102-171-97.sslip.io/health
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure SSH
+        run: |
+          install -m 700 -d ~/.ssh
+          echo "${{ secrets.SSH_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          echo "${{ secrets.SSH_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+
+      - name: Upload compose file
+        run: |
+          scp -i ~/.ssh/deploy_key "$APP_DIR/homeworks/hw6/docker-compose.yml" \
+            "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:/opt/rental/docker-compose.yml"
+
+      - name: Pull images and restart
+        run: |
+          ssh -i ~/.ssh/deploy_key "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" bash -s <<EOF
+          set -euo pipefail
+          cd /opt/rental
+          sed -i '/^IMAGE_TAG=/d' .env && echo "IMAGE_TAG=${IMAGE_TAG}" >> .env
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker compose pull --quiet
+          docker compose up -d --remove-orphans
+          docker logout ghcr.io
+          docker image prune -f
+          docker compose ps
+          EOF
+
+      - name: Smoke test
+        run: |
+          for i in $(seq 1 20); do
+            v=$(curl -fsS https://48-102-171-97.sslip.io/health | jq -r .version || true)
+            echo "attempt $i: version=$v"
+            [ "$v" = "$IMAGE_TAG" ] && exit 0
+            sleep 6
+          done
+          echo "deployed version does not match $IMAGE_TAG" >&2
+          exit 1
