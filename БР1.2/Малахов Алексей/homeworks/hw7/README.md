@@ -2,7 +2,7 @@
 
 Приложение — сервис аренды недвижимости из ЛР3–ЛР6 (api-gateway + 6 сервисов,
 PostgreSQL, RabbitMQ). Целевое облако — **Yandex Cloud**, регион `ru-central1`.
-Скелет инфраструктуры — [`terraform/`](terraform/).
+Скелет инфраструктуры — [`terraform/`](terraform/), проверен `terraform init -backend=false && terraform validate`.
 
 ## 1. Приложение
 

@@ -178,7 +178,7 @@
 5. Манифесты: namespace, Secret, ConfigMap, RabbitMQ, Deployment + Service × 7, Ingress.
 6. DNS → статический IP, проверка `/health`.
 
-Скелет Terraform — в `homeworks/hw7/terraform/`. Мастер собирается из блоков `master_location`: одна зона даёт зональный мастер, три — региональный:
+Скелет Terraform — в `homeworks/hw7/terraform/`, проверен `terraform validate` (Terraform 1.17, провайдер yandex 0.255). Мастер собирается из блоков `master_location`: одна зона даёт зональный мастер, три — региональный:
 
 ```hcl
 resource "yandex_kubernetes_cluster" "rental" {

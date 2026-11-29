@@ -36,11 +36,11 @@ locals {
   zones = var.ha ? var.zones : [var.zones[0]]
 
   services = {
-    auth      = "auth-service"
-    users     = "user-service"
+    auth       = "auth-service"
+    users      = "user-service"
     properties = "property-service"
-    rentals   = "rental-service"
-    messaging = "messaging-service"
-    reviews   = "review-service"
+    rentals    = "rental-service"
+    messaging  = "messaging-service"
+    reviews    = "review-service"
   }
 }
