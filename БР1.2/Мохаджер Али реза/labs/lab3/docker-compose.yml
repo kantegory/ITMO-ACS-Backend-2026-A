@@ -1,0 +1,162 @@
+services:
+    db:
+        image: postgres:16
+        restart: always
+        ports:
+            - '15432:5432'
+        environment:
+            POSTGRES_USER: postgres
+            POSTGRES_PASSWORD: postgres
+        volumes:
+            - ./dbs/postgres-data:/var/lib/postgresql/data
+            - ./docker/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql
+        healthcheck:
+            test: ['CMD-SHELL', 'pg_isready -U postgres']
+            interval: 5s
+            timeout: 5s
+            retries: 5
+
+    rabbitmq:
+        image: rabbitmq:3.13-management
+        restart: always
+        ports:
+            - '5672:5672'
+            - '15672:15672'
+        healthcheck:
+            test: ['CMD', 'rabbitmq-diagnostics', '-q', 'ping']
+            interval: 10s
+            timeout: 10s
+            retries: 10
+
+    identity-service:
+        build:
+            context: .
+            dockerfile: docker/Dockerfile.service
+        restart: on-failure
+        environment:
+            APP_PORT: 3001
+            DB_HOST: db
+            DB_PORT: 5432
+            DB_NAME: identity_db
+            DB_USER: postgres
+            DB_PASSWORD: postgres
+            JWT_SECRET_KEY: ${JWT_SECRET_KEY:-secret}
+            SERVICE_KEY: ${SERVICE_KEY:-dev-service-key}
+            INIT_ADMIN: ${INIT_ADMIN:-true}
+            INIT_ADMIN_EMAIL: ${INIT_ADMIN_EMAIL:-admin@carpetshop.local}
+            INIT_ADMIN_PASSWORD: ${INIT_ADMIN_PASSWORD:-Admin12345!}
+        depends_on:
+            db:
+                condition: service_healthy
+        ports:
+            - '3001:3001'
+
+    catalog-service:
+        build:
+            context: .
+            dockerfile: docker/Dockerfile.service
+        command: ['npx', 'tsx', 'services/catalog-service/src/app.ts']
+        restart: on-failure
+        environment:
+            APP_PORT: 3002
+            DB_HOST: db
+            DB_PORT: 5432
+            DB_NAME: catalog_db
+            DB_USER: postgres
+            DB_PASSWORD: postgres
+            JWT_SECRET_KEY: ${JWT_SECRET_KEY:-secret}
+            SERVICE_KEY: ${SERVICE_KEY:-dev-service-key}
+            REVIEW_SERVICE_URL: http://review-service:3005
+        depends_on:
+            db:
+                condition: service_healthy
+        ports:
+            - '3002:3002'
+
+    cart-service:
+        build:
+            context: .
+            dockerfile: docker/Dockerfile.service
+        command: ['npx', 'tsx', 'services/cart-service/src/app.ts']
+        restart: on-failure
+        environment:
+            APP_PORT: 3003
+            DB_HOST: db
+            DB_PORT: 5432
+            DB_NAME: cart_db
+            DB_USER: postgres
+            DB_PASSWORD: postgres
+            JWT_SECRET_KEY: ${JWT_SECRET_KEY:-secret}
+            SERVICE_KEY: ${SERVICE_KEY:-dev-service-key}
+            CATALOG_SERVICE_URL: http://catalog-service:3002
+            RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+        depends_on:
+            - catalog-service
+            - rabbitmq
+        ports:
+            - '3003:3003'
+
+    order-service:
+        build:
+            context: .
+            dockerfile: docker/Dockerfile.service
+        command: ['npx', 'tsx', 'services/order-service/src/app.ts']
+        restart: on-failure
+        environment:
+            APP_PORT: 3004
+            DB_HOST: db
+            DB_PORT: 5432
+            DB_NAME: order_db
+            DB_USER: postgres
+            DB_PASSWORD: postgres
+            JWT_SECRET_KEY: ${JWT_SECRET_KEY:-secret}
+            SERVICE_KEY: ${SERVICE_KEY:-dev-service-key}
+            CATALOG_SERVICE_URL: http://catalog-service:3002
+            CART_SERVICE_URL: http://cart-service:3003
+            RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+        depends_on:
+            - catalog-service
+            - cart-service
+            - rabbitmq
+        ports:
+            - '3004:3004'
+
+    review-service:
+        build:
+            context: .
+            dockerfile: docker/Dockerfile.service
+        command: ['npx', 'tsx', 'services/review-service/src/app.ts']
+        restart: on-failure
+        environment:
+            APP_PORT: 3005
+            DB_HOST: db
+            DB_PORT: 5432
+            DB_NAME: review_db
+            DB_USER: postgres
+            DB_PASSWORD: postgres
+            JWT_SECRET_KEY: ${JWT_SECRET_KEY:-secret}
+            SERVICE_KEY: ${SERVICE_KEY:-dev-service-key}
+            CATALOG_SERVICE_URL: http://catalog-service:3002
+            ORDER_SERVICE_URL: http://order-service:3004
+            IDENTITY_SERVICE_URL: http://identity-service:3001
+        depends_on:
+            - db
+            - identity-service
+            - order-service
+        ports:
+            - '3005:3005'
+
+    # API Gateway на nginx.
+    api-gateway:
+        image: nginx:1.27-alpine
+        restart: on-failure
+        volumes:
+            - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+        depends_on:
+            - identity-service
+            - catalog-service
+            - cart-service
+            - order-service
+            - review-service
+        ports:
+            - '8000:80'
