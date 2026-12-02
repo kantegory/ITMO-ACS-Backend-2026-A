@@ -1,0 +1,58 @@
+name: ДЗ8 - Ручной откат job-search-api
+
+# «Кнопка отката»: Actions -> Run workflow. Без номера ревизии откатывает на предыдущую.
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: "Номер ревизии (пусто = предыдущая); список: kubectl -n prod rollout history deployment/job-search-api"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hw8-deploy-k3d
+  cancel-in-progress: false
+
+env:
+  NAMESPACE: prod
+  DEPLOYMENT: job-search-api
+  KUBECONFIG_CI: /etc/hw8-ci/kubeconfig
+
+jobs:
+  rollback:
+    name: Откат деплоя
+    runs-on: [self-hosted, k3d-wsl]
+    steps:
+      - name: Состояние до отката
+        run: |
+          export KUBECONFIG="$KUBECONFIG_CI"
+          kubectl -n "$NAMESPACE" rollout history "deployment/$DEPLOYMENT"
+          kubectl -n "$NAMESPACE" get deployment "$DEPLOYMENT" -o jsonpath='{.spec.template.spec.containers[?(@.name=="api")].image}{"\n"}'
+
+      - name: Откат
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: |
+          export KUBECONFIG="$KUBECONFIG_CI"
+          if [ -n "$REVISION" ]; then
+            case "$REVISION" in (*[!0-9]*) echo "Ревизия должна быть числом"; exit 1;; esac
+            kubectl -n "$NAMESPACE" rollout undo "deployment/$DEPLOYMENT" --to-revision="$REVISION"
+          else
+            kubectl -n "$NAMESPACE" rollout undo "deployment/$DEPLOYMENT"
+          fi
+          kubectl -n "$NAMESPACE" rollout status "deployment/$DEPLOYMENT" --timeout=240s
+
+      - name: Состояние после отката и smoke-тест
+        run: |
+          export KUBECONFIG="$KUBECONFIG_CI"
+          kubectl -n "$NAMESPACE" get deployment "$DEPLOYMENT" -o jsonpath='{.spec.template.spec.containers[?(@.name=="api")].image}{"\n"}'
+          kubectl -n "$NAMESPACE" get pods -l app=job-search-api -o wide
+          for i in $(seq 1 20); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' -H "Host: jobsearch.localtest.me" http://127.0.0.1:8081/api/v1/categories || true)"
+            if [ "$code" = "200" ]; then echo "API отвечает: HTTP $code"; exit 0; fi
+            echo "Ждём API ($i/20), код: $code"; sleep 3
+          done
+          echo "API не ответил"; exit 1
