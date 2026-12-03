@@ -9,6 +9,7 @@ permissions:
 
 env:
   LABS_DIR: БР1.2/Гайдук Алина/labs
+  HW6_DIR: БР1.2/Гайдук Алина/homeworks/hw6
 
 jobs:
   test:
@@ -42,11 +43,11 @@ jobs:
           docker compose --env-file /dev/null \
             -f lab3/docker-compose.yml -f lab4/compose.server.yaml config --quiet
 
-  stage:
-    name: Stage release on VPS
+  deploy:
+    name: Deploy release on VPS
     needs: test
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 30
     environment: recipehub-vps
     concurrency:
       group: recipehub-vps
@@ -56,7 +57,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Upload the tested commit over SSH
+      - name: Upload and deploy the tested commit over SSH
         shell: bash
         env:
           DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
@@ -64,6 +65,12 @@ jobs:
           DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
         run: |
+          branch_head=$(git ls-remote --exit-code origin "$GITHUB_REF" | cut -f1)
+          if [[ "$branch_head" != "$GITHUB_SHA" ]]; then
+            printf 'Skipping %s because %s has advanced to %s\n' "$GITHUB_SHA" "$GITHUB_REF" "$branch_head"
+            exit 0
+          fi
+
           : "${DEPLOY_HOST:?Set DEPLOY_HOST in recipehub-vps}"
           : "${DEPLOY_USER:?Set DEPLOY_USER in recipehub-vps}"
           : "${DEPLOY_KNOWN_HOSTS:?Set DEPLOY_KNOWN_HOSTS in recipehub-vps}"
@@ -74,6 +81,13 @@ jobs:
           trap 'rm -f -- "$ssh_dir/deploy_key" "$ssh_dir/known_hosts"; rmdir -- "$ssh_dir"' EXIT
           printf '%s\n' "$DEPLOY_SSH_KEY" > "$ssh_dir/deploy_key"
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          ssh_options=(
+            -F /dev/null -i "$ssh_dir/deploy_key"
+            -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes
+            -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3
+            -o "UserKnownHostsFile=$ssh_dir/known_hosts" -o GlobalKnownHostsFile=/dev/null
+          )
+          target="$DEPLOY_USER@$DEPLOY_HOST"
 
           receive_release=$(cat <<'REMOTE'
           set -eu
@@ -94,7 +108,7 @@ jobs:
           git archive --format=tar.gz "$GITHUB_SHA:$LABS_DIR" \
             lab3 lab4/compose.server.yaml lab4/nginx/recipehub.conf \
             ':(glob,exclude)lab3/**/*.pdf' ':(glob,exclude)lab3/**/.env' ':(glob,exclude)lab3/**/.env.*' \
-          | ssh -F /dev/null -i "$ssh_dir/deploy_key" -o IdentitiesOnly=yes \
-              -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 \
-              -o "UserKnownHostsFile=$ssh_dir/known_hosts" -o GlobalKnownHostsFile=/dev/null \
-              -- "$DEPLOY_USER@$DEPLOY_HOST" "$(printf 'bash -c %q -- %q' "$receive_release" "$GITHUB_SHA")"
+          | ssh "${ssh_options[@]}" -- "$target" "$(printf 'bash -c %q -- %q' "$receive_release" "$GITHUB_SHA")"
+
+          git show "$GITHUB_SHA:$HW6_DIR/deploy.sh" \
+          | ssh "${ssh_options[@]}" -- "$target" "bash -s -- $GITHUB_SHA"
