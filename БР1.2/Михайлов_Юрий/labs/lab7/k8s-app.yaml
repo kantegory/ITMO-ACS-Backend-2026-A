@@ -1,0 +1,243 @@
+# --- 1. ТОМА ДЛЯ БАЗ ДАННЫХ ---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: auth-db-data }
+spec: { accessModes: [ReadWriteOnce], storageClassName: local-path, resources: { requests: { storage: 1Gi } } }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: property-db-data }
+spec: { accessModes: [ReadWriteOnce], storageClassName: local-path, resources: { requests: { storage: 1Gi } } }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: booking-db-data }
+spec: { accessModes: [ReadWriteOnce], storageClassName: local-path, resources: { requests: { storage: 1Gi } } }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: engagement-db-data }
+spec: { accessModes: [ReadWriteOnce], storageClassName: local-path, resources: { requests: { storage: 1Gi } } }
+
+# --- 2. RABBITMQ ---
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: rabbitmq }
+spec:
+  selector: { matchLabels: { app: rabbitmq } }
+  template:
+    metadata: { labels: { app: rabbitmq } }
+    spec:
+      containers:
+        - name: rabbitmq
+          image: rabbitmq:3-management
+          env:
+            - { name: RABBITMQ_DEFAULT_USER, value: guest }
+            - { name: RABBITMQ_DEFAULT_PASS, value: guest }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/rabbitmq }
+      volumes:
+        - { name: data, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: rabbitmq }
+spec:
+  clusterIP: None
+  selector: { app: rabbitmq }
+
+# --- 3. БАЗЫ ДАННЫХ POSTGRESQL ---
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: auth-db }
+spec:
+  selector: { matchLabels: { app: auth-db } }
+  template:
+    metadata: { labels: { app: auth-db } }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          envFrom: [{ secretRef: { name: auth-env } }]
+          volumeMounts: [{ name: data, mountPath: /var/lib/postgresql/data }]
+      volumes: [{ name: data, persistentVolumeClaim: { claimName: auth-db-data } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: auth-db }
+spec: { clusterIP: None, selector: { app: auth-db } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: property-db }
+spec:
+  selector: { matchLabels: { app: property-db } }
+  template:
+    metadata: { labels: { app: property-db } }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          envFrom: [{ secretRef: { name: property-env } }]
+          volumeMounts: [{ name: data, mountPath: /var/lib/postgresql/data }]
+      volumes: [{ name: data, persistentVolumeClaim: { claimName: property-db-data } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: property-db }
+spec: { clusterIP: None, selector: { app: property-db } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: booking-db }
+spec:
+  selector: { matchLabels: { app: booking-db } }
+  template:
+    metadata: { labels: { app: booking-db } }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          envFrom: [{ secretRef: { name: booking-env } }]
+          volumeMounts: [{ name: data, mountPath: /var/lib/postgresql/data }]
+      volumes: [{ name: data, persistentVolumeClaim: { claimName: booking-db-data } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: booking-db }
+spec: { clusterIP: None, selector: { app: booking-db } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: engagement-db }
+spec:
+  selector: { matchLabels: { app: engagement-db } }
+  template:
+    metadata: { labels: { app: engagement-db } }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          envFrom: [{ secretRef: { name: engagement-env } }]
+          volumeMounts: [{ name: data, mountPath: /var/lib/postgresql/data }]
+      volumes: [{ name: data, persistentVolumeClaim: { claimName: engagement-db-data } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: engagement-db }
+spec: { clusterIP: None, selector: { app: engagement-db } }
+
+# --- 4. МИКРОСЕРВИСЫ ---
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: auth-service }
+spec:
+  selector: { matchLabels: { app: auth-service } }
+  template:
+    metadata: { labels: { app: auth-service } }
+    spec:
+      containers:
+        - name: auth-service
+          image: rental-auth-service:local
+          imagePullPolicy: Never
+          envFrom: [{ secretRef: { name: auth-env } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: auth-service }
+spec: { clusterIP: None, selector: { app: auth-service } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: property-service }
+spec:
+  selector: { matchLabels: { app: property-service } }
+  template:
+    metadata: { labels: { app: property-service } }
+    spec:
+      containers:
+        - name: property-service
+          image: rental-property-service:local
+          imagePullPolicy: Never
+          envFrom: [{ secretRef: { name: property-env } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: property-service }
+spec: { clusterIP: None, selector: { app: property-service } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: booking-service }
+spec:
+  selector: { matchLabels: { app: booking-service } }
+  template:
+    metadata: { labels: { app: booking-service } }
+    spec:
+      containers:
+        - name: booking-service
+          image: rental-booking-service:local
+          imagePullPolicy: Never
+          envFrom: [{ secretRef: { name: booking-env } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: booking-service }
+spec: { clusterIP: None, selector: { app: booking-service } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: engagement-service }
+spec:
+  selector: { matchLabels: { app: engagement-service } }
+  template:
+    metadata: { labels: { app: engagement-service } }
+    spec:
+      containers:
+        - name: engagement-service
+          image: rental-engagement-service:local
+          imagePullPolicy: Never
+          envFrom: [{ secretRef: { name: engagement-env } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: engagement-service }
+spec: { clusterIP: None, selector: { app: engagement-service } }
+
+# --- 5. API GATEWAY (NGINX) ---
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: gateway }
+spec:
+  selector: { matchLabels: { app: gateway } }
+  template:
+    metadata: { labels: { app: gateway } }
+    spec:
+      containers:
+        - name: gateway
+          image: nginx:alpine
+          ports: [{ containerPort: 80 }]
+          livenessProbe:
+            httpGet: { path: /health, port: 80 }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          volumeMounts:
+            - { name: nginx-conf, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf }
+      volumes:
+        - name: nginx-conf
+          configMap: { name: nginx-conf }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: gateway }
+spec:
+  type: LoadBalancer
+  selector: { app: gateway }
+  ports:
+    - protocol: TCP
+      port: 8000
+      targetPort: 80
