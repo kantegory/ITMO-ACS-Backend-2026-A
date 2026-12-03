@@ -1,0 +1,31 @@
+flowchart LR
+    subgraph vps["VPS"]
+        subgraph app["/opt/rental (сеть rental_app-network)"]
+            svc["7 сервисов<br/>GET /health"]
+            db[(postgres)]
+            mq[[rabbitmq]]
+        end
+
+        subgraph mon["/opt/monitoring"]
+            ne["node-exporter<br/>(сеть хоста)"]
+            bb[blackbox-exporter]
+            prom[Prometheus]
+            am[Alertmanager]
+            mail[Mailpit]
+            pt[Promtail]
+            loki[Loki]
+            gf[Grafana]
+        end
+
+        sock[["/var/run/docker.sock<br/>/var/lib/docker/containers"]]
+    end
+
+    prom -->|scrape :9100| ne
+    prom -->|/probe| bb
+    bb -->|HTTP /health| svc
+    bb -->|TCP| db & mq
+    prom -->|ServiceDown| am -->|SMTP| mail
+    pt --> sock
+    pt -->|push| loki
+    gf --> prom & loki
+    user([браузер]) -.->|SSH-туннель :3000| gf

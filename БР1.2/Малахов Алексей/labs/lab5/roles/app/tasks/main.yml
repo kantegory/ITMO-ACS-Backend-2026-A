@@ -1,0 +1,55 @@
+- name: Каталог приложения
+  ansible.builtin.file:
+    path: "{{ app_dir }}"
+    state: directory
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0755"
+
+- name: docker-compose.yml (тот же, что использует CI)
+  ansible.builtin.copy:
+    src: "{{ app_compose_src }}"
+    dest: "{{ app_dir }}/docker-compose.yml"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0644"
+
+# Секреты в отдельном блоке: строку IMAGE_TAG дописывает CI, Ansible её не трогает.
+- name: Секреты приложения в .env
+  ansible.builtin.blockinfile:
+    path: "{{ app_dir }}/.env"
+    create: true
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0600"
+    marker: "# {mark} ANSIBLE MANAGED"
+    block: |
+      POSTGRES_DB={{ postgres_db }}
+      POSTGRES_USER={{ postgres_user }}
+      POSTGRES_PASSWORD={{ vault_postgres_password }}
+      RABBITMQ_USER={{ rabbitmq_user }}
+      RABBITMQ_PASSWORD={{ vault_rabbitmq_password }}
+      JWT_SECRET_KEY={{ vault_jwt_secret_key }}
+      SERVICE_TOKEN={{ vault_service_token }}
+  no_log: true
+  register: env_file
+
+- name: Запустить контейнеры
+  ansible.builtin.command: docker compose up -d --remove-orphans
+  args:
+    chdir: "{{ app_dir }}"
+  become_user: "{{ deploy_user }}"
+  register: compose_up
+  changed_when: >-
+    compose_up.stderr is search('Started|Created|Recreated|Pulled')
+
+- name: Список контейнеров
+  ansible.builtin.command: docker compose ps --format "table {{ '{{' }}.Service{{ '}}' }}\t{{ '{{' }}.Status{{ '}}' }}"
+  args:
+    chdir: "{{ app_dir }}"
+  register: compose_ps
+  changed_when: false
+
+- name: Состояние сервисов
+  ansible.builtin.debug:
+    var: compose_ps.stdout_lines

@@ -1,0 +1,50 @@
+- name: Обновить кэш apt и установить базовые пакеты
+  ansible.builtin.apt:
+    name: "{{ base_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Часовой пояс
+  community.general.timezone:
+    name: "{{ timezone }}"
+
+- name: Проверить, есть ли swap-файл нужного размера
+  ansible.builtin.stat:
+    path: /swapfile
+  register: swapfile
+
+- name: Создать swap-файл
+  when: not swapfile.stat.exists or swapfile.stat.size != swap_size_mb * 1024 * 1024
+  block:
+    - name: Отключить старый swap
+      ansible.builtin.command: swapoff /swapfile
+      failed_when: false
+      changed_when: false
+
+    - name: Выделить место
+      ansible.builtin.command: fallocate -l {{ swap_size_mb }}M /swapfile
+      changed_when: true
+
+    - name: Права 600
+      ansible.builtin.file:
+        path: /swapfile
+        mode: "0600"
+
+    - name: mkswap
+      ansible.builtin.command: mkswap /swapfile
+      changed_when: true
+
+- name: Прописать swap в fstab
+  ansible.posix.mount:
+    src: /swapfile
+    path: none
+    fstype: swap
+    opts: sw
+    state: present
+
+- name: Включить swap
+  ansible.builtin.command: swapon /swapfile
+  register: swapon
+  changed_when: swapon.rc == 0
+  failed_when: swapon.rc != 0 and 'busy' not in swapon.stderr
