@@ -1,0 +1,354 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: lab7-monitoring
+  namespace: lab7
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+    scrape_configs:
+      - job_name: http-health
+        metrics_path: /probe
+        params:
+          module: [http_2xx]
+        static_configs:
+          - targets: [http://api-gateway:8200/health]
+            labels:
+              service: api-gateway
+          - targets: [http://identity-service:8201/health]
+            labels:
+              service: identity-service
+          - targets: [http://catalog-service:8202/health]
+            labels:
+              service: catalog-service
+          - targets: [http://menu-service:8203/health]
+            labels:
+              service: menu-service
+          - targets: [http://reservation-service:8204/health]
+            labels:
+              service: reservation-service
+          - targets: [http://review-service:8205/health]
+            labels:
+              service: review-service
+        relabel_configs:
+          - source_labels: [__address__]
+            target_label: __param_target
+          - source_labels: [__param_target]
+            target_label: instance
+          - target_label: __address__
+            replacement: blackbox:9115
+  blackbox.yml: |
+    modules:
+      http_2xx:
+        prober: http
+        timeout: 4s
+        http:
+          preferred_ip_protocol: ip4
+  datasource.yml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        type: prometheus
+        uid: lab7-prometheus
+        url: http://prometheus:9090
+        isDefault: true
+  dashboards.yml: |
+    apiVersion: 1
+    providers:
+      - name: Lab7
+        type: file
+        options:
+          path: /etc/grafana/lab7-dashboards
+  lab7.json: |
+    {
+      "uid": "lab7-k3s",
+      "title": "ЛР7 · Микросервисы в Kubernetes",
+      "schemaVersion": 40,
+      "version": 1,
+      "refresh": "15s",
+      "time": {
+        "from": "now-30m",
+        "to": "now"
+      },
+      "panels": [
+        {
+          "id": 1,
+          "type": "stat",
+          "title": "Доступность сервисов",
+          "gridPos": {
+            "h": 9,
+            "w": 24,
+            "x": 0,
+            "y": 0
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "lab7-prometheus"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "probe_success{job=\"http-health\"}",
+              "legendFormat": "{{service}}",
+              "instant": true
+            }
+          ],
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "colorMode": "background",
+            "textMode": "value_and_name",
+            "orientation": "horizontal"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 1
+                  }
+                ]
+              },
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "Недоступен",
+                      "color": "red"
+                    },
+                    "1": {
+                      "text": "Доступен",
+                      "color": "green"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 2,
+          "type": "timeseries",
+          "title": "Время ответа /health",
+          "gridPos": {
+            "h": 12,
+            "w": 24,
+            "x": 0,
+            "y": 9
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "lab7-prometheus"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "probe_duration_seconds{job=\"http-health\"}",
+              "legendFormat": "{{service}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s"
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            }
+          }
+        }
+      ]
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: blackbox
+  namespace: lab7
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: blackbox}
+  template:
+    metadata:
+      labels: {app: blackbox}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: blackbox
+          image: docker.io/prom/blackbox-exporter:v0.29.1
+          args: [--config.file=/config/blackbox.yml]
+          ports:
+            - containerPort: 9115
+          readinessProbe:
+            httpGet: {path: /-/healthy, port: 9115}
+          resources:
+            requests: {cpu: 15m, memory: 24Mi}
+            limits: {memory: 72Mi}
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: lab7-monitoring
+            items:
+              - {key: blackbox.yml, path: blackbox.yml}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: blackbox, namespace: lab7}
+spec:
+  selector: {app: blackbox}
+  ports:
+    - {port: 9115, targetPort: 9115}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: prometheus-data, namespace: lab7}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests: {storage: 1Gi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: prometheus, namespace: lab7}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: prometheus}
+  template:
+    metadata:
+      labels: {app: prometheus}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 65534
+      containers:
+        - name: prometheus
+          image: docker.io/prom/prometheus:v3.16.0
+          args:
+            - --config.file=/config/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time=2d
+            - --storage.tsdb.retention.size=400MB
+          ports:
+            - containerPort: 9090
+          readinessProbe:
+            httpGet: {path: /-/ready, port: 9090}
+          resources:
+            requests: {cpu: 35m, memory: 64Mi}
+            limits: {memory: 240Mi}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: data, mountPath: /prometheus}
+      volumes:
+        - name: config
+          configMap:
+            name: lab7-monitoring
+            items:
+              - {key: prometheus.yml, path: prometheus.yml}
+        - name: data
+          persistentVolumeClaim:
+            claimName: prometheus-data
+---
+apiVersion: v1
+kind: Service
+metadata: {name: prometheus, namespace: lab7}
+spec:
+  selector: {app: prometheus}
+  ports:
+    - {port: 9090, targetPort: 9090}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: grafana-data, namespace: lab7}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests: {storage: 1Gi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: grafana, namespace: lab7}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: grafana}
+  template:
+    metadata:
+      labels: {app: grafana}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 472
+        runAsGroup: 472
+        fsGroup: 472
+      containers:
+        - name: grafana
+          image: docker.io/grafana/grafana:13.3.1
+          env:
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: grafana-auth
+                  key: admin-password
+            - {name: GF_USERS_ALLOW_SIGN_UP, value: "false"}
+            - {name: GF_ANALYTICS_REPORTING_ENABLED, value: "false"}
+          ports:
+            - containerPort: 3000
+          readinessProbe:
+            httpGet: {path: /api/health, port: 3000}
+          resources:
+            requests: {cpu: 60m, memory: 160Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/grafana}
+            - {name: provisioning, mountPath: /etc/grafana/provisioning, readOnly: true}
+            - {name: dashboards, mountPath: /etc/grafana/lab7-dashboards, readOnly: true}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: grafana-data
+        - name: provisioning
+          configMap:
+            name: lab7-monitoring
+            items:
+              - {key: datasource.yml, path: datasources/datasource.yml}
+              - {key: dashboards.yml, path: dashboards/dashboards.yml}
+        - name: dashboards
+          configMap:
+            name: lab7-monitoring
+            items:
+              - {key: lab7.json, path: lab7.json}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: grafana, namespace: lab7}
+spec:
+  selector: {app: grafana}
+  ports:
+    - {port: 3000, targetPort: 3000}
