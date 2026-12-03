@@ -154,7 +154,6 @@ func (c *Client) publishLocked(ctx context.Context, routingKey string, payload [
 		true,
 		false,
 		amqp.Publishing{
-			ContentType:  "application/json",
 			DeliveryMode: amqp.Persistent,
 			Timestamp:    time.Now().UTC(),
 			Body:         payload,
