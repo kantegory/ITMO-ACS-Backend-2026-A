@@ -1,0 +1,125 @@
+---
+- name: Prepare the RecipeHub host
+  hosts: recipehub
+  become: true
+
+  vars:
+    docker_apt_url: https://download.docker.com/linux/ubuntu
+    docker_apt_key: /etc/apt/keyrings/docker.asc
+    docker_compose_min_version: '2.24.4'
+    docker_packages:
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
+      - docker-buildx-plugin
+      - docker-compose-plugin
+
+  tasks:
+    - name: Require Ubuntu 24.04 LTS
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'Ubuntu'
+          - ansible_facts.distribution_release == 'noble'
+        fail_msg: This playbook requires Ubuntu 24.04 LTS (Noble).
+
+    - name: Install Nginx and supporting packages
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - git
+          - nginx
+          - openssl
+          - python3-debian
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+        policy_rc_d: 101
+
+    - name: Read the APT architecture
+      ansible.builtin.command: dpkg --print-architecture
+      register: apt_architecture
+      changed_when: false
+      check_mode: false
+
+    - name: Ensure the APT keyring directory exists
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Check for the Docker repository signing key
+      ansible.builtin.stat:
+        path: '{{ docker_apt_key }}'
+      register: docker_signing_key
+
+    - name: Download the Docker repository signing key if missing
+      ansible.builtin.get_url:
+        url: '{{ docker_apt_url }}/gpg'
+        dest: '{{ docker_apt_key }}'
+        owner: root
+        group: root
+        mode: '0644'
+      when: not docker_signing_key.stat.exists
+
+    - name: Configure the Docker APT repository
+      ansible.builtin.deb822_repository:
+        name: docker
+        types: deb
+        uris: '{{ docker_apt_url }}'
+        suites: '{{ ansible_facts.distribution_release }}'
+        components: stable
+        architectures: '{{ apt_architecture.stdout }}'
+        signed_by: '{{ docker_apt_key }}'
+      register: docker_apt_repository
+
+    - name: Check that the package index contains the Docker packages
+      ansible.builtin.command:
+        argv: '{{ ["apt-cache", "--no-all-versions", "show"] + docker_packages }}'
+      register: docker_package_index
+      changed_when: false
+      failed_when: docker_package_index.rc not in [0, 100]
+      check_mode: false
+
+    - name: Refresh the package index after configuring Docker APT
+      ansible.builtin.apt:
+        update_cache: true
+      changed_when: false
+      when: >-
+        docker_apt_repository.changed or
+        (docker_packages | difference(docker_package_index.stdout | regex_findall('^Package: (\S+)$', multiline=true)) | length > 0)
+
+    - name: Install Docker Engine, Buildx and Compose
+      ansible.builtin.apt:
+        name: '{{ docker_packages }}'
+        state: present
+        policy_rc_d: 101
+
+    - name: Start Docker and Nginx and enable them at boot
+      ansible.builtin.systemd_service:
+        name: '{{ item }}'
+        state: started
+        enabled: true
+      loop:
+        - docker
+        - nginx
+
+    - name: Verify the Compose version required by the server configuration
+      when: not ansible_check_mode
+      block:
+        - name: Read the installed Docker Compose version
+          ansible.builtin.command: docker compose version --short
+          register: docker_compose_version
+          changed_when: false
+
+        - name: Require Compose with support for !override
+          ansible.builtin.assert:
+            that:
+              - (docker_compose_version.stdout | trim | regex_replace('^v', '')) is version(docker_compose_min_version, '>=', version_type='semver')
+            fail_msg: 'Compose {{ docker_compose_min_version }} or newer is required. Found {{ docker_compose_version.stdout | trim }}.'
+            success_msg: 'Docker Compose {{ docker_compose_version.stdout | trim }} meets the minimum version {{ docker_compose_min_version }}.'
+
+- name: Deploy RecipeHub on the prepared host
+  ansible.builtin.import_playbook: deploy.yml

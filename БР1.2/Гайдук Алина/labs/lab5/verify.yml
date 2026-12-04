@@ -1,0 +1,66 @@
+---
+- name: Verify RecipeHub through Nginx
+  hosts: recipehub
+  gather_facts: false
+
+  vars:
+    recipehub_http_url: http://127.0.0.1
+    recipehub_expected_services: '{{ recipehub_services + ["postgres", "rabbitmq"] }}'
+
+  tasks:
+    - name: List healthy services in the RecipeHub Compose project
+      become: true
+      ansible.builtin.command:
+        argv:
+          - docker
+          - ps
+          - --filter
+          - 'label=com.docker.compose.project={{ recipehub_project }}'
+          - --filter
+          - health=healthy
+          - --format
+          - !unsafe '{{.Label "com.docker.compose.service"}}'
+      register: recipehub_healthy_services
+      changed_when: false
+      check_mode: false
+
+    - name: Require all RecipeHub services to be healthy
+      ansible.builtin.assert:
+        that:
+          - recipehub_healthy_services.stdout_lines | sort == recipehub_expected_services | sort
+        fail_msg: >-
+          Expected healthy services: {{ recipehub_expected_services | sort | join(', ') }}.
+          Found: {{ recipehub_healthy_services.stdout_lines | sort | join(', ') }}.
+        success_msg: 'All {{ recipehub_expected_services | length }} RecipeHub services are healthy.'
+
+    - name: Request Gateway health through Nginx
+      ansible.builtin.uri:
+        url: '{{ recipehub_http_url }}/healthz'
+        status_code: 200
+        use_proxy: false
+      register: recipehub_gateway_health
+      check_mode: false
+
+    - name: Require a healthy Gateway response
+      ansible.builtin.assert:
+        that:
+          - (recipehub_gateway_health.json | default({})).get('service') == 'gateway'
+          - (recipehub_gateway_health.json | default({})).get('status') == 'ok'
+        success_msg: 'The Gateway returned status ok through Nginx.'
+
+    - name: Request the dish type catalog through Nginx
+      ansible.builtin.uri:
+        url: '{{ recipehub_http_url }}/api/v1/dish-types'
+        status_code: 200
+        use_proxy: false
+      register: recipehub_catalog
+      check_mode: false
+
+    - name: Require a populated dish type catalog
+      vars:
+        recipehub_dish_types: '{{ (recipehub_catalog.json | default({})).get("data", []) }}'
+      ansible.builtin.assert:
+        that:
+          - recipehub_dish_types | type_debug == 'list'
+          - recipehub_dish_types | length > 0
+        success_msg: 'The Catalog API returned {{ recipehub_dish_types | length }} dish types.'

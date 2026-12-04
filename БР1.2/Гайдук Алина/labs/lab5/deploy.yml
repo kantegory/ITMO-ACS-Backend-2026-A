@@ -1,0 +1,282 @@
+---
+- name: Deploy RecipeHub
+  hosts: recipehub
+  become: true
+  gather_facts: false
+
+  vars:
+    recipehub_root: /opt/recipehub
+    recipehub_env_file: '{{ recipehub_root }}/lab4/.env'
+    recipehub_init_sql: '{{ recipehub_root }}/lab3/docker/postgres/init-multiple-databases.sql'
+    recipehub_release_id: '{{ recipehub_bundle_checksum.stat.checksum }}'
+    recipehub_release_dir: '{{ recipehub_root }}/releases/{{ recipehub_release_id }}'
+    recipehub_compose_dir: '{{ recipehub_release_dir }}/lab3'
+    recipehub_compose_files:
+      - docker-compose.yml
+      - ../lab4/compose.server.yaml
+    recipehub_compose_command:
+      - docker
+      - compose
+      - --project-name
+      - '{{ recipehub_project }}'
+      - --env-file
+      - '{{ recipehub_env_file }}'
+      - -f
+      - '{{ recipehub_compose_files[0] }}'
+      - -f
+      - '{{ recipehub_compose_files[1] }}'
+    recipehub_compose_environment:
+      RECIPEHUB_IMAGE_TAG: '{{ recipehub_release_id }}'
+      RECIPEHUB_IMAGE_VERSION: '{{ recipehub_release_id }}'
+      RECIPEHUB_POSTGRES_INIT_SQL: '{{ recipehub_init_sql }}'
+    recipehub_secret_keys: >-
+      {{ lookup('ansible.builtin.file', playbook_dir ~ '/../lab4/.env.example')
+         | regex_findall('^([A-Z][A-Z0-9_]*)=\r?$', multiline=true) }}
+
+  tasks:
+    - name: Package and deploy RecipeHub
+      when: not ansible_check_mode
+      block:
+        - name: Prepare the working directories
+          ansible.builtin.file:
+            path: '{{ item }}'
+            state: directory
+            owner: root
+            group: root
+            mode: '0700'
+          loop:
+            - '{{ recipehub_root }}'
+            - '{{ recipehub_root }}/releases'
+            - '{{ recipehub_env_file | dirname }}'
+            - '{{ recipehub_init_sql | dirname }}'
+
+        - name: Create a temporary source archive on the controller
+          ansible.builtin.tempfile:
+            state: file
+            suffix: .tar
+          delegate_to: localhost
+          become: false
+          run_once: true
+          register: recipehub_bundle
+          changed_when: false
+
+        - name: Archive the sources and Compose files from Labs 3 and 4
+          ansible.builtin.command:
+            chdir: '{{ playbook_dir }}/..'
+            argv:
+              - tar
+              - --create
+              - --file
+              - '{{ recipehub_bundle.path }}'
+              - --format=gnu
+              - --sort=name
+              - --mtime=@0
+              - --owner=0
+              - --group=0
+              - --numeric-owner
+              - --mode=a=r,u+w,a+X
+              - --exclude=.env
+              - --exclude=.env.*
+              - lab3/cmd
+              - lab3/docker
+              - lab3/docs
+              - lab3/internal
+              - lab3/go.mod
+              - lab3/go.sum
+              - lab3/.dockerignore
+              - lab3/docker-compose.yml
+              - lab4/compose.server.yaml
+          delegate_to: localhost
+          become: false
+          run_once: true
+          changed_when: false
+
+        - name: Identify the release by its source checksum
+          ansible.builtin.stat:
+            path: '{{ recipehub_bundle.path }}'
+            checksum_algorithm: sha256
+          delegate_to: localhost
+          become: false
+          run_once: true
+          register: recipehub_bundle_checksum
+
+        - name: Check whether the release is available on the target
+          ansible.builtin.stat:
+            path: '{{ recipehub_release_dir }}'
+          register: recipehub_installed_release
+
+        - name: Publish the source files as a complete release
+          when: not recipehub_installed_release.stat.exists
+          block:
+            - name: Create a staging directory on the target
+              ansible.builtin.tempfile:
+                state: directory
+                path: '{{ recipehub_root }}/releases'
+                prefix: .unpack.
+              register: recipehub_staging
+
+            - name: Copy and extract the source archive
+              ansible.builtin.unarchive:
+                src: '{{ recipehub_bundle.path }}'
+                dest: '{{ recipehub_staging.path }}'
+
+            - name: Move the extracted release into place
+              ansible.builtin.command:
+                argv:
+                  - mv
+                  - --no-clobber
+                  - --no-target-directory
+                  - '{{ recipehub_staging.path }}'
+                  - '{{ recipehub_release_dir }}'
+          always:
+            - name: Clean up the staging directory
+              ansible.builtin.file:
+                path: '{{ recipehub_staging.path }}'
+                state: absent
+              when: recipehub_staging.path is defined
+
+        - name: Copy PostgreSQL initialization SQL to its stable mount path
+          ansible.builtin.copy:
+            src: '{{ playbook_dir }}/../lab3/docker/postgres/init-multiple-databases.sql'
+            dest: '{{ recipehub_init_sql }}'
+            owner: root
+            group: root
+            mode: '0644'
+
+        - name: Generate the RecipeHub secrets once on the target
+          ansible.builtin.shell:
+            cmd: |
+              set -eu
+              umask 077
+              temporary_env=$(mktemp "${RECIPEHUB_ENV_FILE}.XXXXXX")
+              trap 'rm -f -- "$temporary_env"' EXIT
+              for key in $RECIPEHUB_SECRET_KEYS; do
+                value=$(openssl rand -hex 32)
+                printf '%s=%s\n' "$key" "$value" >> "$temporary_env"
+              done
+              if ln -- "$temporary_env" "$RECIPEHUB_ENV_FILE" 2>/dev/null; then
+                printf 'created\n'
+              else
+                test -f "$RECIPEHUB_ENV_FILE"
+              fi
+            creates: '{{ recipehub_env_file }}'
+          environment:
+            RECIPEHUB_ENV_FILE: '{{ recipehub_env_file }}'
+            RECIPEHUB_SECRET_KEYS: '{{ recipehub_secret_keys | join(" ") }}'
+          register: recipehub_generated_env
+          changed_when: recipehub_generated_env.stdout == 'created'
+          no_log: true
+
+        - name: Enforce ownership and permissions on the environment file
+          ansible.builtin.file:
+            path: '{{ recipehub_env_file }}'
+            state: file
+            owner: root
+            group: root
+            mode: '0600'
+
+        - name: Validate the merged Compose configuration
+          ansible.builtin.command:
+            chdir: '{{ recipehub_compose_dir }}'
+            argv: '{{ recipehub_compose_command + ["config", "--quiet"] }}'
+          environment: '{{ recipehub_compose_environment }}'
+          changed_when: false
+
+        - name: List the images already built on the host
+          ansible.builtin.command: !unsafe docker image ls --format {{.Repository}}:{{.Tag}}
+          register: recipehub_local_images
+          changed_when: false
+
+        - name: Build each missing RecipeHub image
+          ansible.builtin.command:
+            chdir: '{{ recipehub_compose_dir }}'
+            argv: '{{ recipehub_compose_command + ["build", item] }}'
+          environment: '{{ recipehub_compose_environment }}'
+          loop: '{{ recipehub_services }}'
+          when: ('recipehub-' ~ item ~ ':' ~ recipehub_release_id) not in recipehub_local_images.stdout_lines
+          register: recipehub_image_build
+          until: recipehub_image_build.rc == 0
+          retries: 3
+          delay: 4
+
+        - name: Start RecipeHub and wait for healthy containers
+          community.docker.docker_compose_v2:
+            project_src: '{{ recipehub_compose_dir }}'
+            project_name: '{{ recipehub_project }}'
+            files: '{{ recipehub_compose_files }}'
+            env_files:
+              - '{{ recipehub_env_file }}'
+            build: never
+            pull: missing
+            state: present
+            wait: true
+            wait_timeout: 240
+          environment: '{{ recipehub_compose_environment }}'
+
+        - name: Install the Nginx configuration from Lab 4
+          ansible.builtin.copy:
+            src: '{{ playbook_dir }}/../lab4/nginx/recipehub.conf'
+            dest: /etc/nginx/sites-available/recipehub.conf
+            owner: root
+            group: root
+            mode: '0644'
+          register: recipehub_nginx_config
+
+        - name: Enable the RecipeHub Nginx site
+          ansible.builtin.file:
+            src: /etc/nginx/sites-available/recipehub.conf
+            dest: /etc/nginx/sites-enabled/recipehub.conf
+            state: link
+          register: recipehub_nginx_site
+
+        - name: Inspect the default Nginx site
+          ansible.builtin.stat:
+            path: /etc/nginx/sites-enabled/default
+            follow: false
+          register: recipehub_nginx_default
+
+        - name: Disable the default Ubuntu Nginx site
+          ansible.builtin.file:
+            path: /etc/nginx/sites-enabled/default
+            state: absent
+          when: recipehub_nginx_default.stat.lnk_source | default('') == '/etc/nginx/sites-available/default'
+          register: recipehub_nginx_default_disabled
+
+        - name: Validate the Nginx configuration
+          ansible.builtin.command: nginx -t
+          changed_when: false
+
+        - name: Check whether the running Nginx already proxies RecipeHub
+          ansible.builtin.uri:
+            url: http://127.0.0.1/healthz
+            use_proxy: false
+          register: recipehub_live_proxy
+          failed_when: false
+
+        - name: Reload Nginx when the RecipeHub site changes
+          ansible.builtin.systemd_service:
+            name: nginx
+            state: reloaded
+          when: >-
+            recipehub_nginx_config.changed or recipehub_nginx_site.changed or
+            recipehub_nginx_default_disabled.changed or
+            (recipehub_live_proxy.json | default({})).get('status') != 'ok'
+
+        - name: Wait for the RecipeHub health endpoint through Nginx
+          ansible.builtin.uri:
+            url: http://127.0.0.1/healthz
+            use_proxy: false
+          register: recipehub_health
+          until: recipehub_health.status == 200 and (recipehub_health.json | default({})).get('status') == 'ok'
+          retries: 5
+          delay: 2
+      always:
+        - name: Remove the temporary archive from the controller
+          ansible.builtin.file:
+            path: '{{ recipehub_bundle.path }}'
+            state: absent
+          delegate_to: localhost
+          become: false
+          run_once: true
+          changed_when: false
+          when: recipehub_bundle.path is defined
