@@ -1,0 +1,74 @@
+name: ДЗ8 — деплой в K3s
+
+"on":
+  push:
+    branches: [lab7]
+    paths:
+      - 'БР1.2/Корольков Артем/labs/lab3/**'
+      - '!**/*.pdf'
+      - '!**/*.docx'
+      - '!**/evidence/**'
+      - '.github/workflows/deploy-k3s.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: restaurant-hw8
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [api-gateway, auth-service, restaurant-service, reservation-service]
+    env:
+      APP_DIR: 'БР1.2/Корольков Артем/labs/lab3'
+      SERVICE: ${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Сборка и проверка образа
+        shell: bash
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/restaurant-hw8-$SERVICE:$GITHUB_SHA"
+          docker build --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            -t "$image" -f "$APP_DIR/services/$SERVICE/Dockerfile" "$APP_DIR"
+          docker run --rm "$image" node -e "require.resolve('tsx'); require.resolve('pg'); require.resolve('amqplib')"
+
+      - name: Публикация в GHCR
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/restaurant-hw8-$SERVICE:$GITHUB_SHA"
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Обновление Kubernetes через SSH
+        shell: bash
+        env:
+          SSH_KEY: ${{ secrets.HW8_SSH_KEY }}
+          SSH_HOST_KEY: ${{ secrets.HW8_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$SSH_HOST_KEY" > "$ssh_dir/known_hosts"
+          ssh -T -i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts" \
+            -o ConnectTimeout=15 -o ServerAliveInterval=30 \
+            root@31.77.174.56 "deploy $GITHUB_SHA"
