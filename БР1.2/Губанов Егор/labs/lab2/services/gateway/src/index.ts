@@ -31,6 +31,14 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
+app.use((_req, res, next) => {
+  const release = process.env.RENT_RELEASE;
+  if (release) {
+    res.setHeader("X-Rent-Release", release);
+  }
+  next();
+});
+
 if (process.env.SENTRY_TEST_ENABLED === "1") {
   app.get("/__sentry-test", (_req, _res, next) => {
     next(new Error("Тестовая ошибка лабораторной работы"));

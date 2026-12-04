@@ -1,0 +1,67 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rent-deployer
+  namespace: rent
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: rent-deployer
+  namespace: rent
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps", "services"]
+    verbs: ["get", "list", "watch", "create", "patch", "update"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "create", "patch", "update"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: rent-deployer
+  namespace: rent
+subjects:
+  - kind: ServiceAccount
+    name: rent-deployer
+    namespace: rent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: rent-deployer
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: rent-release
+  namespace: rent
+spec:
+  interval: 1m
+  timeout: 1m
+  url: https://github.com/egorr-gubanov/ITMO-ACS-Backend-2026-A.git
+  ref:
+    branch: deploy-lab7
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: rent-release
+  namespace: rent
+spec:
+  interval: 2m
+  retryInterval: 30s
+  timeout: 4m
+  path: ./deploy/rent
+  sourceRef:
+    kind: GitRepository
+    name: rent-release
+  serviceAccountName: rent-deployer
+  prune: false
+  wait: true
