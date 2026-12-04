@@ -1,0 +1,45 @@
+[Unit]
+Description=Docker Application Container Engine
+Documentation=https://docs.docker.com
+After=network-online.target docker.socket firewalld.service containerd.service time-set.target
+Wants=network-online.target containerd.service
+Requires=docker.socket
+
+[Service]
+Type=notify
+# Единственное отличие от стандартного unit-файла - флаг --mtu 1450:
+# MTU сети облачного провайдера меньше 1500, из-за этого пакеты из контейнеров
+# (rabbitmq, postgres, микросервисы) могут теряться при выходе во внешнюю сеть.
+#ExecStart=/usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock
+ExecStart=/usr/bin/dockerd --mtu 1450 -H fd:// --containerd=/run/containerd/containerd.sock
+ExecReload=/bin/kill -s HUP $MAINPID
+TimeoutStartSec=0
+RestartSec=2
+Restart=always
+
+# StartLimit* перенесены из секции Service в Unit в systemd 229; старое расположение
+# принимается и новыми версиями, поэтому оставляем его для совместимости.
+StartLimitBurst=3
+
+# StartLimitInterval переименован в StartLimitIntervalSec в systemd 230;
+# старое имя тоже поддерживается.
+StartLimitInterval=60s
+
+# Ненулевые Limit* вызывают проблемы с производительностью из-за накладных расходов учёта в ядре.
+# Рекомендуется использовать cgroups для учёта внутри контейнеров.
+LimitNOFILE=infinity
+LimitNPROC=infinity
+LimitCORE=infinity
+
+# Закомментируйте TasksMax, если ваша версия systemd его не поддерживает (нужна systemd 226+).
+TasksMax=infinity
+
+# Delegate=yes, чтобы systemd не сбрасывал cgroups контейнеров
+Delegate=yes
+
+# завершаем только процесс docker, а не все процессы в cgroup
+KillMode=process
+OOMScoreAdjust=-500
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,517 @@
+openapi: 3.0.3
+info:
+  title: CarpetShop Internal APIs
+  version: 1.1.0
+  description: >
+    Межсервисные контракты (синхронный REST поверх HTTP).
+    Все эндпоинты `/internal/v1/*` защищены заголовком `X-Service-Key`
+    и НЕ публикуются наружу через API Gateway.
+    Каждый сервис дополнительно отдаёт `GET /health` (без авторизации).
+    Публичный (клиентский) API описан отдельно в `docs/openapi.yaml`.
+
+servers:
+  - url: http://identity-service:3001
+    description: identity-service
+  - url: http://catalog-service:3002
+    description: catalog-service
+  - url: http://cart-service:3003
+    description: cart-service
+  - url: http://order-service:3004
+    description: order-service
+  - url: http://review-service:3005
+    description: review-service
+
+tags:
+  - name: Identity
+  - name: Catalog
+  - name: Cart
+  - name: Order
+  - name: Review
+  - name: Health
+
+components:
+  securitySchemes:
+    ServiceKey:
+      type: apiKey
+      in: header
+      name: X-Service-Key
+  schemas:
+    Error:
+      type: object
+      properties:
+        name: { type: string, example: NotFoundError }
+        message: { type: string, example: Carpet not found }
+        status: { type: integer, example: 404 }
+
+    Health:
+      type: object
+      properties:
+        status: { type: string, example: ok }
+        service: { type: string, example: catalog_db }
+
+    User:
+      type: object
+      description: Пользователь без поля password (исключается при сериализации).
+      properties:
+        id: { type: integer, example: 5 }
+        first_name: { type: string, example: Ali }
+        last_name: { type: string, example: Mohajer }
+        email: { type: string, example: user@carpetshop.local }
+        phone: { type: string, nullable: true, example: "+79990000000" }
+        role: { type: string, enum: [ADMIN, SELLER, CUSTOMER], example: CUSTOMER }
+        is_verified: { type: boolean, example: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    CarpetSnapshot:
+      type: object
+      properties:
+        id: { type: integer, example: 12 }
+        category_id: { type: integer, example: 3 }
+        title: { type: string, example: "Persian Tabriz" }
+        price: { type: string, example: "1990.00" }
+        stock: { type: integer, example: 7 }
+        is_published: { type: boolean, example: true }
+
+    CarpetBatchItem:
+      allOf:
+        - $ref: '#/components/schemas/CarpetSnapshot'
+        - type: object
+          properties:
+            category:
+              type: object
+              description: Полный объект категории (со связью).
+
+    CarpetBatchResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/CarpetBatchItem' }
+
+    ReserveItem:
+      type: object
+      required: [carpet_id, quantity]
+      properties:
+        carpet_id: { type: integer, example: 12 }
+        quantity: { type: integer, minimum: 1, example: 2 }
+
+    ReserveRequest:
+      type: object
+      required: [reservation_id, items]
+      properties:
+        reservation_id:
+          type: string
+          description: Идемпотентный идентификатор резерва (UUID), генерируется order-service.
+          example: "f1c2a0d4-9b6e-4f2a-8c0d-1234567890ab"
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ReserveItem' }
+
+    ReservedLine:
+      type: object
+      properties:
+        carpet_id: { type: integer, example: 12 }
+        price: { type: string, example: "1990.00" }
+        quantity: { type: integer, example: 2 }
+
+    ReserveResponse:
+      type: object
+      properties:
+        reservation_id: { type: string }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ReservedLine' }
+
+    ReleaseRequest:
+      type: object
+      description: Нужно указать ИЛИ reservation_id, ИЛИ items.
+      properties:
+        reservation_id:
+          type: string
+          example: "f1c2a0d4-9b6e-4f2a-8c0d-1234567890ab"
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ReserveItem' }
+
+    ReleaseResponse:
+      type: object
+      properties:
+        released: { type: boolean, example: true }
+
+    CartItemLine:
+      type: object
+      properties:
+        carpet_id: { type: integer, example: 12 }
+        quantity: { type: integer, example: 2 }
+
+    CartForCheckout:
+      type: object
+      properties:
+        cart_id: { type: integer, example: 4 }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/CartItemLine' }
+
+    OrdersByUserResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            description: Обогащённый заказ (с позициями и снимками ковров).
+        total: { type: integer, example: 12 }
+
+    HasPurchaseResponse:
+      type: object
+      properties:
+        purchased: { type: boolean, example: true }
+
+    Review:
+      type: object
+      properties:
+        id: { type: integer, example: 9 }
+        user_id: { type: integer, example: 5 }
+        carpet_id: { type: integer, example: 12 }
+        rating: { type: integer, example: 5 }
+        comment: { type: string, nullable: true, example: "Отличный ковёр" }
+        created_at: { type: string, format: date-time }
+
+    ReviewAggregate:
+      type: object
+      properties:
+        carpet_id: { type: integer, example: 12 }
+        avg_rating: { type: number, nullable: true, example: 4.5 }
+        count: { type: integer, example: 8 }
+
+    ReviewAggregateBatch:
+      type: object
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ReviewAggregate' }
+
+  responses:
+    Unauthorized:
+      description: Отсутствует или неверный X-Service-Key
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { name: AccessDeniedError, message: "Forbidden: invalid service key", status: 403 }
+    NotFound:
+      description: Ресурс не найден
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+security:
+  - ServiceKey: []
+
+paths:
+  # ----------------------------- Health (все сервисы) -----------------------------
+  /health:
+    get:
+      tags: [Health]
+      summary: Healthcheck сервиса
+      description: Реализован на каждом сервисе и на api-gateway. Не требует X-Service-Key.
+      security: []
+      responses:
+        '200':
+          description: Сервис работает
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+
+  # ----------------------------- identity-service --------------------------------
+  /internal/v1/users/{userId}:
+    servers:
+      - url: http://identity-service:3001
+    get:
+      tags: [Identity]
+      summary: Получить пользователя по id
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '403': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /internal/v1/users/{userId}/exists:
+    servers:
+      - url: http://identity-service:3001
+    head:
+      tags: [Identity]
+      summary: Проверить существование пользователя
+      description: Возвращает 200, если пользователь существует, иначе 404. Тело отсутствует.
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200': { description: Пользователь существует }
+        '403': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Пользователь не найден }
+
+  # ----------------------------- catalog-service ---------------------------------
+  /internal/v1/carpets/{carpetId}:
+    servers:
+      - url: http://catalog-service:3002
+    get:
+      tags: [Catalog]
+      summary: Снимок ковра по id
+      parameters:
+        - name: carpetId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CarpetSnapshot' }
+        '403': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /internal/v1/carpets:
+    servers:
+      - url: http://catalog-service:3002
+    get:
+      tags: [Catalog]
+      summary: Батч ковров по списку id
+      parameters:
+        - name: ids
+          in: query
+          required: true
+          description: Список id через запятую
+          schema: { type: string, example: "1,2,3" }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CarpetBatchResponse' }
+        '403': { $ref: '#/components/responses/Unauthorized' }
+
+  /internal/v1/inventory/reserve:
+    servers:
+      - url: http://catalog-service:3002
+    post:
+      tags: [Catalog]
+      summary: Резервирование остатков (идемпотентно по reservation_id)
+      description: >
+        Списывает stock под резерв с блокировкой строки (pessimistic_write).
+        Повторный вызов с тем же reservation_id возвращает прежний результат
+        без повторного списания.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReserveRequest' }
+      responses:
+        '200':
+          description: Зарезервировано
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReserveResponse' }
+        '400':
+          description: Невалидное тело запроса (class-validator)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: Ковёр не найден
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: Недостаточно остатков
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { message: "Not enough stock", status: 409 }
+
+  /internal/v1/inventory/release:
+    servers:
+      - url: http://catalog-service:3002
+    post:
+      tags: [Catalog]
+      summary: Возврат (компенсация) остатков
+      description: Возвращает stock по reservation_id или по списку items. Используется в компенсации saga и при отмене заказа.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReleaseRequest' }
+      responses:
+        '200':
+          description: Возвращено
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseResponse' }
+        '400':
+          description: Не передан ни reservation_id, ни items
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403': { $ref: '#/components/responses/Unauthorized' }
+
+  # ----------------------------- cart-service ------------------------------------
+  /internal/v1/carts/by-user/{userId}:
+    servers:
+      - url: http://cart-service:3003
+    get:
+      tags: [Cart]
+      summary: Корзина пользователя для checkout
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CartForCheckout' }
+        '403': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: Корзина не найдена или пуста
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    delete:
+      tags: [Cart]
+      summary: Очистить корзину пользователя
+      description: Удаляет все позиции корзины. Идемпотентно (если корзины нет — ничего не делает).
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200': { description: Корзина очищена }
+        '403': { $ref: '#/components/responses/Unauthorized' }
+
+  # ----------------------------- order-service -----------------------------------
+  /internal/v1/orders/by-user/{userId}:
+    servers:
+      - url: http://order-service:3004
+    get:
+      tags: [Order]
+      summary: Заказы пользователя (с пагинацией)
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: integer }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, default: 50 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, default: 0 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrdersByUserResponse' }
+        '403': { $ref: '#/components/responses/Unauthorized' }
+
+  /internal/v1/orders/has-purchase:
+    servers:
+      - url: http://order-service:3004
+    get:
+      tags: [Order]
+      summary: Проверка факта покупки (для права на отзыв)
+      description: Возвращает purchased=true, если у пользователя есть не отменённый заказ с этим ковром.
+      parameters:
+        - name: userId
+          in: query
+          required: true
+          schema: { type: integer }
+        - name: carpetId
+          in: query
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HasPurchaseResponse' }
+        '403': { $ref: '#/components/responses/Unauthorized' }
+
+  # ----------------------------- review-service ----------------------------------
+  /internal/v1/reviews/by-user/{userId}:
+    servers:
+      - url: http://review-service:3005
+    get:
+      tags: [Review]
+      summary: Отзывы пользователя
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Review' }
+        '403': { $ref: '#/components/responses/Unauthorized' }
+
+  /internal/v1/reviews/aggregate:
+    servers:
+      - url: http://review-service:3005
+    get:
+      tags: [Review]
+      summary: Батч агрегатов рейтинга по списку ковров
+      parameters:
+        - name: ids
+          in: query
+          required: true
+          description: Список carpet_id через запятую
+          schema: { type: string, example: "1,2,3" }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewAggregateBatch' }
+        '403': { $ref: '#/components/responses/Unauthorized' }
+
+  /internal/v1/reviews/by-carpet/{carpetId}/aggregate:
+    servers:
+      - url: http://review-service:3005
+    get:
+      tags: [Review]
+      summary: Агрегат рейтинга для одного ковра
+      parameters:
+        - name: carpetId
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewAggregate' }
+        '403': { $ref: '#/components/responses/Unauthorized' }
