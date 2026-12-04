@@ -27,15 +27,6 @@ try {
   openApiDoc = { openapi: '3.0.3', info: { title: 'Restaurant API Gateway', version: '1.0.0' }, paths: {} };
 }
 
-const servers = openApiDoc.servers as Array<Record<string, unknown>> | undefined;
-if (servers?.length) {
-  const server = servers[0];
-  if (!server.variables) server.variables = {};
-  const variables = server.variables as Record<string, Record<string, unknown>>;
-  if (!variables.port) variables.port = {};
-  variables.port.default = String(PORT);
-}
-
 app.get('/', (_req: Request, res: Response) => {
   res.json({
     status: 'ok',
