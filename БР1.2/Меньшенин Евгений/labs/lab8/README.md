@@ -2,20 +2,26 @@
 
 ## Задача
 
-Провести облачные нагрузочные испытания, проанализировать Grafana, настроить HPA и выполнить тюнинг requests/limits.
+Проверить развёрнутое приложение под нагрузкой, проанализировать ресурсы и настроить HPA и requests/limits.
 
 ## Ход работы
 
-В Helm настроен autoscaling/v2: CPU utilization 65%, minReplicas 2, maxReplicas 6, scale-up window 30 секунд и scale-down window 300 секунд. Начальные requests: 250m CPU и 384Mi; limits: 1 CPU и 768Mi. Heap JVM ограничен 65% памяти контейнера.
+Small-vm использует HPA gateway: 1–2 реплики, CPU 80% от request 50m. Остальные сервисы имеют одну реплику. JVM heap ограничен 96 MiB; pod request 96 MiB, limit 224 MiB. Requests Kafka и monitoring повышены в пределах доступного CPU после измеренного медленного старта.
 
-Grafana содержит RPS/p95 Gateway, CPU/RAM ВМ и подов, свободное место, сеть, health всех сервисов, текущие/желаемые реплики HPA, throttling и логи. Метрики Ktor экспортируются через /metrics; histogram buckets проверены на запущенном сервисе.
+Во время запуска наблюдались высокая memory pressure и повторное чтение executable pages. По измерениям увеличены memory limits Grafana/Alloy, уменьшена частота probes, включены zswap и bounded read-ahead. RollingUpdate без дополнительных подов снижает пиковый расход памяти. Эти изменения адресуют стартовый режим; строгие latency SLO оцениваются отдельно.
 
-capture.sh сохраняет deployments, HPA, pods, PVC, top и events. План сравнения: одинаковый baseline с двумя репликами, затем тот же профиль с HPA; сохранять время, summaries и графики. Лимиты менять по одному параметру с повторным измерением.
+Наблюдаемость включает CPU/RAM ВМ и подов, health, RPS/latency, HPA, throttling и логи. Наблюдались 2 → 1 → 2 реплики gateway; CPU metrics доступны. Количественный прирост throughput и одинаковые baseline-прогоны до/после не доказаны. Один CPU остаётся общим пределом для реплик. Доказательство scale-out не означает прирост общей вычислительной мощности или успешное scale-in.
 
-Облачные испытания, scale-out/scale-in и измеренный тюнинг не выполнялись: предоставленная ВМ имеет 1 vCPU и 2 GB RAM. Пользователь сохранил размер и выбрал только выполнимые проверки. Наличие YAML HPA не доказывает масштабирование; гипотезы об узких местах не подтверждены.
+Фактические результаты от 05.12.2026: Облачный Newman: 19 запросов, 26 assertions, 0 failures; бронирование создано, прочитано и отменено. k6 catalog smoke не выполнил SLO: p95 15.00 с (timeout 15 с), HTTP errors 46.15%, dropped iterations 11; общий RPS 0.839 включает setup/cleanup. Workflow красный из-за порогов нагрузки; rollout и acceptance успешны. Пайплайн: https://github.com/mezhendosina/ITMO-ACS-Backend-2026-A/actions/runs/47495172544. Evidence: labs/lab7/evidence/live-deployment.json и homeworks/hw10/evidence/cloud-validation.json.
 
 ## Вывод
 
-Конфигурация и средства сбора evidence подготовлены. Выполнимые проверки завершены; облачные пункты ЛР8 в согласованном ограниченном режиме не выполнены.
+HPA и наблюдаемость работают на реальном кластере. Измеренные ограничения малой ВМ и непроведённые длительные сравнения перечислены явно; наличие конфигурации не подменяет эксперимент.
 
 Подробная инструкция: [документация](../../homeworks/hw9/docs/index.md).
+
+## Графики и анализ
+
+![Ресурсы и HPA](evidence/resource-graphs.png)
+
+[Измерения и ограничения сравнения](evidence/analysis.md).

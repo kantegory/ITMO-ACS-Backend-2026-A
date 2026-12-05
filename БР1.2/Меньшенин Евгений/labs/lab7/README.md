@@ -2,20 +2,20 @@
 
 ## Задача
 
-Настроить облачное развёртывание и оркестрацию микросервисного приложения согласно техническому дизайну ДЗ7.
+Настроить Kubernetes-развёртывание микросервисного приложения согласно техническому дизайну.
 
 ## Ход работы
 
-Helm chart в lab7/chart описывает шесть Deployment и Service, пять PostgreSQL StatefulSet и Kafka StatefulSet с PVC. Для приложений настроены startup/readiness/liveness probes, requests/limits, PDB и HPA. Контейнеры приложений запускаются без root.
+Helm фактически разворачивает API gateway, identity, restaurant, availability, booking и feedback; пять PostgreSQL StatefulSet и Kafka KRaft. Все БД и брокер используют persistent volumes. Small-vm профиль сохраняет полный набор компонентов с меньшими ресурсами и без дополнительных реплик БД.
 
-Пароли и токены создаёт scripts/create-secrets.sh; повторный запуск сохраняет существующие значения. deploy.sh требует явного контекста Kubernetes и SHA опубликованных образов. Helm ожидает rollout и использует atomic rollback при ошибке установки.
+API доступен по http://2.56.123.58:30080, Swagger по /swagger. Caddy на 80/443 не перенастраивался. Этот адрес использует HTTP; TLS не заявляется. Пароли, JWT и service token генерируются в Kubernetes Secrets, приложения запускаются без root и без service account token.
 
-Ingress включает TLS для API/Swagger/health; метрики не включены в публичные маршруты. Monitoring включает Grafana, Prometheus, Loki, Alloy, node-exporter, blackbox и kube-state-metrics. Инструкция описывает bootstrap, приватный GHCR, DNS и сертификат.
+Установлены Prometheus, Grafana, Loki, Alloy, node-exporter, kube-state-metrics и blackbox-exporter. Проверены Grafana database health, наличие log labels Loki и Prometheus targets. Административные endpoints не публикуются наружу. При обновлении maxSurge=0 ограничивает временный расход памяти, допуская простой сервиса.
 
-Все шесть сервисов собраны; Helm и Kubernetes schema validation пройдены. На предоставленной ВМ Ubuntu 26.04 обнаружены 1 vCPU, 2 GB RAM и Caddy на 80/443. Пользователь сохранил этот размер и ограничил работу выполнимыми проверками. Приложение, PostgreSQL/Kafka и monitoring не запускались.
+Фактические результаты от 05.12.2026: Облачный Newman: 19 запросов, 26 assertions, 0 failures; бронирование создано, прочитано и отменено. k6 catalog smoke не выполнил SLO: p95 15.00 с (timeout 15 с), HTTP errors 46.15%, dropped iterations 11; общий RPS 0.839 включает setup/cleanup. Workflow красный из-за порогов нагрузки; rollout и acceptance успешны. Пайплайн: https://github.com/mezhendosina/ITMO-ACS-Backend-2026-A/actions/runs/47495172544. Evidence: labs/lab7/evidence/live-deployment.json и homeworks/hw10/evidence/cloud-validation.json.
 
 ## Вывод
 
-Комплект для развёртывания и выполнимые проверки готовы. Фактическое облачное развёртывание в выбранном ограниченном режиме не выполнялось; ЛР7 целиком не подтверждена.
+Полный набор компонентов развёрнут через GitHub Actions. Эксплуатационная готовность подтверждается readiness и сквозным сценарием в evidence; производительность оценивается отдельно.
 
 Подробная инструкция: [документация](../../homeworks/hw9/docs/index.md).

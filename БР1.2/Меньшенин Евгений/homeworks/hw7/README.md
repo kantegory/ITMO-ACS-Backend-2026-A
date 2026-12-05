@@ -2,20 +2,20 @@
 
 ## Задача
 
-Спроектировать облачную инфраструктуру микросервисного приложения: ресурсы, сетевую связность, архитектурные решения и отказоустойчивость.
+Разработать технический дизайн ресурсов, сетевой связности и отказоустойчивости микросервисного приложения.
 
 ## Ход работы
 
-Выбран учебный контур Yandex Compute Cloud: Ubuntu 24.04, 8 vCPU, 32 GiB RAM, SSD 100 GiB, подсеть 10.40.0.0/24 и Kubernetes K3s. Terraform описывает сеть, security group, образ ОС и ВМ. Учётные данные поступают через переменные окружения.
+Расширенный дизайн описывает Yandex Compute Cloud, Ubuntu, 8 vCPU, 32 GiB RAM, 100 GiB SSD и single-node K3s. Terraform задаёт ВМ, подсеть, security group и inventory; validate пройден. Новые платные ресурсы не создавались.
 
-Входной трафик проходит через HTTPS и Traefik к API Gateway. Пять сервисов используют отдельные PostgreSQL и общую шину Kafka. Внутренние endpoints не публикуются наружу. SSH и Kubernetes API ограничены admin_cidr.
+Для предоставленного сервера подготовлен и применён отдельный дизайн small-vm. Шесть Ktor-сервисов связаны через Kubernetes DNS; пять PostgreSQL и Kafka имеют собственные PVC. Наружу открыт API NodePort 30080. Monitoring остаётся внутри кластера, доступен администратору через SSH tunnel и port-forward.
 
-Реплики, probes, PDB и rolling update обеспечивают восстановление отдельных подов. Одна ВМ, одиночные БД и брокер остаются точками отказа. Production-переход предусматривает несколько зон, managed PostgreSQL, три брокера и внешние backups.
+Single-node ВМ, local-path PVC и один Kafka broker образуют точки отказа. HPA добавляет поды, но не вычислительные ресурсы ВМ. Расширенный вариант предполагает managed Kubernetes в нескольких зонах, managed PostgreSQL, три Kafka broker и внешние backups. Плановые RPO 24 часа и RTO 2 часа требуют проверки восстановления.
 
-Целевые SLO: 99.5% доступности, p95 менее 500 ms, p99 менее 1000 ms, ошибки менее 1%. RPO 24 часа и RTO 2 часа требуют проверки backup/restore. Terraform init и validate выполнены без создания ресурсов.
+Фактические результаты от 05.12.2026: Облачный Newman: 19 запросов, 26 assertions, 0 failures; бронирование создано, прочитано и отменено. k6 catalog smoke не выполнил SLO: p95 15.00 с (timeout 15 с), HTTP errors 46.15%, dropped iterations 11; общий RPS 0.839 включает setup/cleanup. Workflow красный из-за порогов нагрузки; rollout и acceptance успешны. Пайплайн: https://github.com/mezhendosina/ITMO-ACS-Backend-2026-A/actions/runs/47495172544. Evidence: labs/lab7/evidence/live-deployment.json и homeworks/hw10/evidence/cloud-validation.json.
 
 ## Вывод
 
-Дизайн и проверенная Terraform-конфигурация подготовлены. Оценка стоимости и применение выполняются после выбора аккаунта и проверки плана.
+Дизайн и реализованный малый контур описаны отдельно. Ограничения ёмкости и отсутствие межзонной отказоустойчивости указаны явно; плановые SLO не выдаются за достигнутые.
 
 Подробная инструкция: [документация](../../homeworks/hw9/docs/index.md).
