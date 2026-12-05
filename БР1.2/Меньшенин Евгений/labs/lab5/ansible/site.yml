@@ -71,6 +71,27 @@
           ansible.builtin.lineinfile:
             path: /etc/fstab
             line: /var/lib/restaurant/swapfile none swap sw 0 0
+        - name: Configure compressed swap before Kubernetes
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/restaurant-zswap.service
+            mode: '0644'
+            content: |
+              [Unit]
+              Description=Compressed swap for the restaurant small VM profile
+              ConditionPathExists=/sys/module/zswap/parameters/enabled
+              Before=k3s.service
+              [Service]
+              Type=oneshot
+              ExecStart=/bin/sh -c 'echo Y > /sys/module/zswap/parameters/enabled'
+              RemainAfterExit=yes
+              [Install]
+              WantedBy=multi-user.target
+        - name: Enable compressed swap now and on boot
+          ansible.builtin.systemd_service:
+            name: restaurant-zswap
+            daemon_reload: true
+            enabled: true
+            state: started
         - name: Create the K3s kubelet drop-in directory
           ansible.builtin.file:
             path: /var/lib/rancher/k3s/agent/etc/kubelet.conf.d
@@ -111,7 +132,7 @@
           net.bridge.bridge-nf-call-iptables=1
           net.bridge.bridge-nf-call-ip6tables=1
           {% if k3s_enable_swap | bool %}
-          vm.swappiness=10
+          vm.swappiness=133
           {% endif %}
       notify: Apply sysctl
     - name: Create K3s configuration directory
