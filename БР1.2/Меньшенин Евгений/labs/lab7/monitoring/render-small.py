@@ -5,7 +5,7 @@ import sys, yaml
 here=Path(__file__).resolve().parent
 resources={
  'prometheus':('64Mi','192Mi'), 'loki':('64Mi','192Mi'),
- 'grafana':('64Mi','160Mi'), 'alloy':('32Mi','96Mi'),
+ 'grafana':('64Mi','384Mi'), 'alloy':('32Mi','256Mi'),
  'node-exporter':('16Mi','48Mi'), 'kube-state-metrics':('16Mi','48Mi'),
  'blackbox':('8Mi','32Mi'),
 }
@@ -16,7 +16,7 @@ for obj in docs:
         request,limit=resources[name]
         c=obj['spec']['template']['spec']['containers'][0]
         c['resources']={'requests':{'cpu':'5m','memory':request},'limits':{'cpu':'500m','memory':limit}}
-        c.setdefault('env',[]).append({'name':'GOMEMLIMIT','value':limit.replace('Mi','MiB')})
+        c.setdefault('env',[]).append({'name':'GOMEMLIMIT','value':str(int(int(limit[:-2])*0.7))+'MiB'})
         if name=='prometheus':
             c['args']=[a.replace('retention.time=4d','retention.time=1d') for a in c['args']]
             c['args']+=['--query.max-concurrency=2','--query.max-samples=1000000']
