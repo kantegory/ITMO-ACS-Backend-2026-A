@@ -25,9 +25,15 @@ for obj in docs:
         elif name=='grafana':
             c['env'] += [{'name':'GF_ANALYTICS_REPORTING_ENABLED','value':'false'},
                          {'name':'GF_ANALYTICS_CHECK_FOR_UPDATES','value':'false'}]
+        elif name=='node-exporter':
+            # This single-node profile uses the default K3s CNI bridge.
+            c['args']+=['--web.listen-address=10.42.0.1:9100']
     if obj['kind']=='ConfigMap' and name=='prometheus':
         config=yaml.safe_load(obj['data']['prometheus.yml'])
         config['global']['scrape_interval']='30s'
+        for job in config['scrape_configs']:
+            if job['job_name']=='nodes':
+                job['relabel_configs'].append({'target_label':'__address__','replacement':'10.42.0.1:9100'})
         obj['data']['prometheus.yml']=yaml.safe_dump(config,sort_keys=False)
     if obj['kind']=='ConfigMap' and name=='loki':
         config=yaml.safe_load(obj['data']['config.yaml'])
