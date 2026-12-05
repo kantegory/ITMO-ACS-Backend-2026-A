@@ -1,0 +1,37 @@
+name: jobsearch
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: jobsearch
+      POSTGRES_USER: jobsearch
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "jobsearch", "-d", "jobsearch"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  api:
+    image: jobsearch-api:${APP_REVISION:?Set APP_REVISION}
+    build:
+      context: ${API_SOURCE:?Set API_SOURCE}
+      labels:
+        org.opencontainers.image.revision: ${APP_REVISION}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://jobsearch:${POSTGRES_PASSWORD}@db:5432/jobsearch?sslmode=disable
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
+      PORT: "8080"
+    ports:
+      - "127.0.0.1:8080:8080"
+
+volumes:
+  pgdata:
