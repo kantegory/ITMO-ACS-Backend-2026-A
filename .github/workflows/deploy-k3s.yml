@@ -1,0 +1,144 @@
+name: ДЗ8 — Rent в K3s
+
+on:
+  push:
+    branches: [lab7]
+    paths:
+      - 'БР1.2/Губанов Егор/labs/lab2/**'
+      - 'БР1.2/Губанов Егор/labs/lab3/docker-compose.yml'
+      - 'БР1.2/Губанов Егор/labs/lab7/k8s/application.yaml'
+      - 'БР1.2/Губанов Егор/homeworks/hw8/ci/**'
+      - '.github/workflows/deploy-k3s.yml'
+  pull_request:
+    branches: [lab7]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rent-hw8-${{ github.event_name == 'pull_request' && github.ref || 'release' }}
+  cancel-in-progress: false
+
+env:
+  CI_DIR: БР1.2/Губанов Егор/homeworks/hw8/ci
+  LABS_DIR: БР1.2/Губанов Егор/labs
+
+jobs:
+  build-test-publish:
+    name: Сборка, интеграционные тесты и GHCR
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Подготовить имя образов и конфигурацию Compose
+        shell: bash
+        run: |
+          echo "IMAGE_PREFIX=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/rent" >> "$GITHUB_ENV"
+          echo "COMPOSE_FILE=$LABS_DIR/lab3/docker-compose.yml:$CI_DIR/compose.ci.yaml" >> "$GITHUB_ENV"
+          echo "COMPOSE_PROJECT_NAME=rent-hw8" >> "$GITHUB_ENV"
+
+      - name: Проверить конфигурацию Compose и собрать пять образов
+        run: |
+          python3 -m py_compile "$CI_DIR/smoke.py" "$CI_DIR/release.py"
+          docker compose config --quiet
+          docker compose build auth catalog deals messaging gateway
+
+      - name: Запустить интеграционный тест
+        run: |
+          docker compose up -d --no-build --wait --wait-timeout 180
+          python3 "$CI_DIR/smoke.py"
+
+      - name: Показать логи при сбое
+        if: failure()
+        run: docker compose logs --tail=80
+
+      - name: Войти в GHCR и отправить проверенные образы
+        if: github.event_name == 'push' && github.ref == 'refs/heads/lab7'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker compose push auth catalog deals messaging gateway
+
+      - name: Удалить тестовое окружение
+        if: always() && env.COMPOSE_FILE != ''
+        run: docker compose down --volumes
+
+  publish-release:
+    name: Передать версию Flux
+    needs: build-test-publish
+    if: github.event_name == 'push' && github.ref == 'refs/heads/lab7'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Обновить манифест в ветке deploy-lab7
+        run: |
+          release_tree="$RUNNER_TEMP/rent-release"
+          if git ls-remote --exit-code origin refs/heads/deploy-lab7; then
+            git fetch --no-tags origin refs/heads/deploy-lab7
+            git worktree add --detach "$release_tree" FETCH_HEAD
+          else
+            result=$?
+            test "$result" -eq 2
+            git worktree add --detach "$release_tree" "$GITHUB_SHA"
+          fi
+
+          python3 "$CI_DIR/release.py" "$LABS_DIR/lab7/k8s/application.yaml" "$release_tree/deploy/rent"
+          kubectl kustomize "$release_tree/deploy/rent" > "$RUNNER_TEMP/rent-rendered.yaml"
+
+          git -C "$release_tree" add deploy/rent
+          if git -C "$release_tree" diff --cached --quiet; then
+            echo "Ревизия уже опубликована"
+          else
+            git -C "$release_tree" -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "Deploy Rent $GITHUB_SHA"
+          fi
+
+          release_commit=$(git -C "$release_tree" rev-parse HEAD)
+          git push origin "$release_commit:refs/heads/deploy-lab7"
+          printf 'Ветка deploy-lab7: %s\nИсходный коммит: %s\n' "$release_commit" "$GITHUB_SHA"
+
+  verify-cloud:
+    name: Проверить новую версию на ВМ
+    needs: publish-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      RENT_API_URL: ${{ vars.RENT_API_URL }}
+
+    steps:
+      - name: Дождаться новой версии и проверить справочник
+        shell: bash
+        run: |
+          if [ -z "$RENT_API_URL" ]; then
+            echo "Первая публикация. После установки Flux добавьте переменную RENT_API_URL."
+            exit 0
+          fi
+          for attempt in $(seq 1 36); do
+            if status=$(curl -fsS --max-time 5 -D "$RUNNER_TEMP/headers" \
+              -o "$RUNNER_TEMP/property-types.json" -w '%{http_code}' \
+              "${RENT_API_URL%/}/api/v1/property-types/") &&
+              [ "$status" = 200 ] &&
+              grep -iFxq "X-Rent-Release: $GITHUB_SHA" <(tr -d '\r' < "$RUNNER_TEMP/headers"); then
+              echo "API вернул 200 и ответил из коммита $GITHUB_SHA"
+              exit 0
+            fi
+            sleep 7
+          done
+          echo "API не подтвердил новую версию $GITHUB_SHA за отведённое время" >&2
+          exit 1
