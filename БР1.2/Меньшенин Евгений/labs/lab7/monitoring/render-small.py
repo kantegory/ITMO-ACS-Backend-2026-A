@@ -1,0 +1,38 @@
+"""Keep every monitoring component, using a bounded single-node resource profile."""
+from pathlib import Path
+import sys, yaml
+
+here=Path(__file__).resolve().parent
+resources={
+ 'prometheus':('64Mi','192Mi'), 'loki':('64Mi','192Mi'),
+ 'grafana':('64Mi','160Mi'), 'alloy':('32Mi','96Mi'),
+ 'node-exporter':('16Mi','48Mi'), 'kube-state-metrics':('16Mi','48Mi'),
+ 'blackbox':('8Mi','32Mi'),
+}
+docs=list(yaml.safe_load_all((here/'stack.yaml').read_text()))
+for obj in docs:
+    name=obj['metadata']['name']
+    if obj['kind'] in ('Deployment','DaemonSet') and name in resources:
+        request,limit=resources[name]
+        c=obj['spec']['template']['spec']['containers'][0]
+        c['resources']={'requests':{'cpu':'5m','memory':request},'limits':{'cpu':'500m','memory':limit}}
+        c.setdefault('env',[]).append({'name':'GOMEMLIMIT','value':limit.replace('Mi','MiB')})
+        if name=='prometheus':
+            c['args']=[a.replace('retention.time=4d','retention.time=1d') for a in c['args']]
+            c['args']+=['--query.max-concurrency=2','--query.max-samples=1000000']
+        elif name=='grafana':
+            c['env'] += [{'name':'GF_ANALYTICS_REPORTING_ENABLED','value':'false'},
+                         {'name':'GF_ANALYTICS_CHECK_FOR_UPDATES','value':'false'}]
+    if obj['kind']=='ConfigMap' and name=='prometheus':
+        config=yaml.safe_load(obj['data']['prometheus.yml'])
+        config['global']['scrape_interval']='30s'
+        obj['data']['prometheus.yml']=yaml.safe_dump(config,sort_keys=False)
+    if obj['kind']=='ConfigMap' and name=='loki':
+        config=yaml.safe_load(obj['data']['config.yaml'])
+        config['limits_config']['retention_period']='24h'
+        config['ingester']={'chunk_target_size':262144,'max_chunk_age':'30m'}
+        obj['data']['config.yaml']=yaml.safe_dump(config,sort_keys=False)
+    if obj['kind']=='PersistentVolumeClaim':
+        obj['spec']['resources']['requests']['storage']='1Gi'
+yaml.SafeDumper.add_representer(str,lambda d,s:d.represent_scalar('tag:yaml.org,2002:str',s,style='|' if '\n' in s else None))
+Path(sys.argv[1]).write_text(yaml.safe_dump_all(docs,sort_keys=False))

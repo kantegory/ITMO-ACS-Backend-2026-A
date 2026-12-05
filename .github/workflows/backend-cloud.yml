@@ -91,7 +91,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=cloud-${{ matrix.service }}
 
   deploy:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.CLOUD_DEPLOY_ENABLED == 'true'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.CLOUD_DEPLOY_ENABLED == 'true' && vars.DEPLOY_TARGET == 'managed-kubernetes'
     needs: build
     runs-on: ${{ vars.CLOUD_RUNNER || 'ubuntu-latest' }}
     environment: restaurant-cloud
@@ -145,3 +145,71 @@ jobs:
       - name: Remove cluster credentials
         if: always()
         run: rm -f "$RUNNER_TEMP/kube/config"
+
+  deploy-vm:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.CLOUD_DEPLOY_ENABLED == 'true' && vars.DEPLOY_TARGET == 'ssh-kubernetes'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: grafana/setup-k6-action@v1
+        with: {k6-version: '1.0.0'}
+      - name: Configure pinned SSH access
+        env:
+          VM_KEY: ${{ secrets.VM_SSH_PRIVATE_KEY }}
+          VM_HOST_KEYS: ${{ secrets.VM_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          mkdir -p "$RUNNER_TEMP/ssh"
+          printf '%s\n' "$VM_KEY" > "$RUNNER_TEMP/ssh/key"
+          printf '%s\n' "$VM_HOST_KEYS" > "$RUNNER_TEMP/ssh/known_hosts"
+      - name: Assemble the immutable release
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REGISTRY_USER: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          umask 077
+          bundle="$RUNNER_TEMP/release"
+          mkdir -p "$bundle"
+          cp -R "$STUDENT/labs/lab5/ansible" "$bundle/ansible"
+          cp -R "$STUDENT/labs/lab7/chart" "$bundle/chart"
+          cp -R "$STUDENT/labs/lab7/monitoring" "$bundle/monitoring"
+          cp -R "$STUDENT/labs/lab7/scripts" "$bundle/scripts"
+          printf '%s' "${GITHUB_REPOSITORY_OWNER,,}" > "$bundle/image-owner.txt"
+          python3 - <<'PY'
+          import base64,json,os,pathlib
+          auth=base64.b64encode((os.environ['REGISTRY_USER']+':'+os.environ['REGISTRY_TOKEN']).encode()).decode()
+          path=pathlib.Path(os.environ['RUNNER_TEMP'])/'release/registry.json'
+          path.write_text(json.dumps({'auths':{'ghcr.io':{'auth':auth}}}))
+          PY
+          tar -czf "$RUNNER_TEMP/release.tgz" -C "$bundle" ansible chart monitoring scripts registry.json image-owner.txt
+      - name: Provision and deploy the entire stack over restricted SSH
+        env:
+          VM_HOST: ${{ vars.VM_HOST }}
+        run: |
+          ssh -i "$RUNNER_TEMP/ssh/key" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/ssh/known_hosts" -o ServerAliveInterval=20 \
+            "root@$VM_HOST" "release $GITHUB_SHA" < "$RUNNER_TEMP/release.tgz"
+      - name: Exercise the public deployment
+        env:
+          VM_HOST: ${{ vars.VM_HOST }}
+        run: |
+          export BASE_URL="http://$VM_HOST:30080"
+          curl --retry 5 --retry-delay 3 --fail "$BASE_URL/health"
+          npx --yes newman@6.2.1 run "$STUDENT/homeworks/hw9/restaurant-cloud.postman_collection.json" \
+            --env-var "baseUrl=$BASE_URL" --reporters cli
+          PROFILE=smoke SUMMARY_PATH="$RUNNER_TEMP/smoke.json" \
+            k6 run "$STUDENT/homeworks/hw10/loadtest/main.js"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vm-smoke
+          path: ${{ runner.temp }}/smoke.json
+      - name: Remove temporary credentials
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/ssh" "$RUNNER_TEMP/release" "$RUNNER_TEMP/release.tgz"

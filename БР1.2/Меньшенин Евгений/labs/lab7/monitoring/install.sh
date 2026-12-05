@@ -9,6 +9,6 @@ if ! kubectl -n monitoring get secret monitoring-secrets >/dev/null 2>&1; then
   printf 'admin-password=%s\n' "$(openssl rand -hex 32)" > "$secret_file"
   kubectl -n monitoring create secret generic monitoring-secrets --from-env-file="$secret_file"
 fi
-kubectl apply -f "$dir/stack.yaml"
+kubectl apply -f "${1:-$dir/stack.yaml}"
 kubectl -n monitoring rollout status deployment/prometheus --timeout=300s
 kubectl -n monitoring rollout status deployment/grafana --timeout=300s
