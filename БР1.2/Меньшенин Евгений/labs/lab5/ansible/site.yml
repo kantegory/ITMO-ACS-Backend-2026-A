@@ -92,6 +92,26 @@
             daemon_reload: true
             enabled: true
             state: started
+        - name: Detect the small VM root disk read-ahead control
+          ansible.builtin.stat:
+            path: /sys/block/vda/queue/read_ahead_kb
+          register: root_disk_read_ahead
+        - name: Bound root disk read-ahead on the small VM
+          when: root_disk_read_ahead.stat.exists
+          block:
+            - name: Read current disk read-ahead
+              ansible.builtin.slurp:
+                src: /sys/block/vda/queue/read_ahead_kb
+              register: disk_read_ahead
+            - name: Reduce excessive read-ahead for concurrent JVM and Go processes
+              ansible.builtin.command: blockdev --setra 256 /dev/vda
+              when: disk_read_ahead.content | b64decode | trim != '128'
+              changed_when: true
+            - name: Keep bounded read-ahead after reboot
+              ansible.builtin.copy:
+                dest: /etc/udev/rules.d/90-restaurant-read-ahead.rules
+                mode: '0644'
+                content: 'ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="vda", ATTR{queue/read_ahead_kb}="128"'
         - name: Create the K3s kubelet drop-in directory
           ansible.builtin.file:
             path: /var/lib/rancher/k3s/agent/etc/kubelet.conf.d
