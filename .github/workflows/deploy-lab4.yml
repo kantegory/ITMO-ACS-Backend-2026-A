@@ -1,0 +1,66 @@
+name: Deploy lab4
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-lab4
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get repository
+        uses: actions/checkout@v4
+
+      - name: Configure SSH
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$SSH_HOST"
+          test -n "$SSH_USER"
+          test -n "$SSH_PRIVATE_KEY"
+          test -n "$SSH_KNOWN_HOSTS"
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/lab4_key
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/lab4_key ~/.ssh/known_hosts
+          ssh-keygen -F "$SSH_HOST" -f ~/.ssh/known_hosts > /dev/null
+          printf 'Host lab4\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/lab4_key\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' "$SSH_HOST" "$SSH_USER" > ~/.ssh/config
+          chmod 600 ~/.ssh/config
+
+      - name: Upload application and deployment files
+        run: |
+          set -euo pipefail
+          LABS='БР1.2/Miliutin_Nikita/labs'
+          tar -C "$LABS/lab3" -cf - package.json package-lock.json tsconfig.json src |
+            ssh lab4 'mkdir -p /opt/br-lab4/app /opt/br-lab4/deploy && tar -C /opt/br-lab4/app -xf -'
+          scp "$LABS/lab4/Dockerfile" "$LABS/lab4/docker-compose.yml" lab4:/opt/br-lab4/deploy/
+
+      - name: Build and restart lab4
+        run: |
+          set -euo pipefail
+          ssh lab4 '
+            set -eu
+            test -s /opt/br-lab4/deploy/.env
+            docker build --memory=512m -t br-lab4-app:1.0.0 -f /opt/br-lab4/deploy/Dockerfile /opt/br-lab4/app
+            cd /opt/br-lab4/deploy
+            docker compose config --quiet
+            docker compose up -d --wait --wait-timeout 180
+            docker compose ps
+          '
+
+      - name: Check public API
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+        run: |
+          set -euo pipefail
+          curl --fail --show-error --silent --retry 5 --retry-delay 2 "https://${SSH_HOST}:8443/" | grep -q 'Gateway is running'
