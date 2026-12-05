@@ -19,17 +19,22 @@ jobs:
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           port: 2222
+          script_stop: true
+          command_timeout: 20m
           script: |
             cd /var/www/apps/carpetshop
             echo "Fetching latest changes..."
-            git fetch origin
-            git checkout hw6
-            git pull origin hw6
+            git fetch origin hw6
+            git checkout -B hw6 FETCH_HEAD
+            git log --oneline -1
 
-            echo "Rebuilding and restarting containers..."
-            docker compose up -d --build --remove-orphans
+            echo "Building images..."
+            docker compose build --build-arg NPM_REGISTRY=https://registry.npmmirror.com/
+
+            echo "Restarting changed containers..."
+            docker compose up -d --remove-orphans
 
             sleep 5
-
-            echo "Deployment finished successfully!"
             docker compose ps
+            curl -fsS --retry 5 --retry-delay 3 --retry-connrefused http://localhost:8000/health
+            echo "Deployment finished successfully!"

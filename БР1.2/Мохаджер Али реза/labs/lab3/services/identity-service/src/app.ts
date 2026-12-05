@@ -1,6 +1,5 @@
-import {
-    startServiceApp,
-} from '../../shared/src';
+// CI/CD deploy test
+import { startServiceApp } from '../../shared/src';
 import SETTINGS from './config/settings';
 import dataSource from './config/data-source';
 import { ensureAdminUser } from './bootstrap/ensure-admin';
