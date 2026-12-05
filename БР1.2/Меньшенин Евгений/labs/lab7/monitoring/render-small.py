@@ -1,6 +1,6 @@
 """Keep every monitoring component, using a bounded single-node resource profile."""
 from pathlib import Path
-import sys, yaml
+import sys, yaml, hashlib, json
 
 here=Path(__file__).resolve().parent
 resources={
@@ -28,6 +28,7 @@ for obj in docs:
         elif name=='node-exporter':
             # This single-node profile uses the default K3s CNI bridge.
             c['args']+=['--web.listen-address=10.42.0.1:9100']
+            c['readinessProbe']['tcpSocket']['host']='10.42.0.1'
     if obj['kind']=='ConfigMap' and name=='prometheus':
         config=yaml.safe_load(obj['data']['prometheus.yml'])
         config['global']['scrape_interval']='30s'
@@ -43,4 +44,13 @@ for obj in docs:
     if obj['kind']=='PersistentVolumeClaim':
         obj['spec']['resources']['requests']['storage']='1Gi'
 yaml.SafeDumper.add_representer(str,lambda d,s:d.represent_scalar('tag:yaml.org,2002:str',s,style='|' if '\n' in s else None))
+configs={obj['metadata']['name']:obj['data'] for obj in docs if obj['kind']=='ConfigMap'}
+for obj in docs:
+    if obj['kind'] not in ('Deployment','DaemonSet'): continue
+    template=obj['spec']['template']
+    names=[v['configMap']['name'] for v in template['spec'].get('volumes',[]) if 'configMap' in v]
+    if names:
+        data=json.dumps({n:configs[n] for n in names},sort_keys=True).encode()
+        template.setdefault('metadata',{}).setdefault('annotations',{})['checksum/config']=hashlib.sha256(data).hexdigest()
+
 Path(sys.argv[1]).write_text(yaml.safe_dump_all(docs,sort_keys=False))
