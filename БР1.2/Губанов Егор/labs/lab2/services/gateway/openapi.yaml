@@ -1,0 +1,1452 @@
+openapi: 3.1.0
+info:
+  title: Rent API
+  version: 1.0.0
+  description: Публичный HTTP-контракт аренды жилья через gateway.
+servers:
+- url: /api/v1
+  description: Gateway, с которого открыт Swagger
+- url: http://127.0.0.1:3000/api/v1
+  description: Локальный Compose
+tags:
+- name: Gateway
+- name: Auth
+- name: Catalog
+- name: Deals
+- name: Messaging
+security:
+- bearerAuth: []
+paths:
+  /:
+    get:
+      tags:
+      - Gateway
+      operationId: gatewayInfo
+      summary: Проверить публичный вход
+      security: []
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Gateway'
+              example:
+                service: rent-gateway
+                api_base: /api/v1
+                try: /api/v1/property-types/
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /history:
+    get:
+      tags:
+      - Gateway
+      operationId: history
+      summary: Посмотреть историю
+      description: Gateway собирает данные deals и messaging для текущего пользователя.
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/History'
+              example:
+                deals: []
+                messages: []
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /me/owning:
+    get:
+      tags:
+      - Gateway
+      operationId: owning
+      summary: Посмотреть жильё и открытые сделки
+      description: В active_deals входят заявки со статусом PENDING или ACTIVE.
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnershipList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /auth/register:
+    post:
+      tags:
+      - Auth
+      operationId: register
+      summary: Зарегистрировать пользователя
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignUp'
+            example:
+              email: renter@example.test
+              password: Rent-demo-only
+              first_name: Илья
+              last_name: Орлов
+              role: TENANT
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /auth/login:
+    post:
+      tags:
+      - Auth
+      operationId: login
+      summary: Войти и получить токены
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Login'
+            example:
+              email: renter@example.test
+              password: Rent-demo-only
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /auth/refresh:
+    post:
+      tags:
+      - Auth
+      operationId: refresh
+      summary: Обновить access token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Refresh'
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /auth/logout:
+    post:
+      tags:
+      - Auth
+      operationId: logout
+      summary: Выйти из аккаунта
+      description: Запрос удаляет refresh-токены текущего пользователя.
+      responses:
+        '204':
+          description: Операция выполнена.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /auth/password/request-reset:
+    post:
+      tags:
+      - Auth
+      operationId: requestReset
+      summary: Запросить сброс пароля
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetRequest'
+            example:
+              email: renter@example.test
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OK'
+              example:
+                ok: true
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /auth/password/reset:
+    post:
+      tags:
+      - Auth
+      operationId: resetPassword
+      summary: Установить новый пароль
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetPassword'
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OK'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /me:
+    get:
+      tags:
+      - Auth
+      operationId: profile
+      summary: Посмотреть свой профиль
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /property-types:
+    get:
+      tags:
+      - Catalog
+      operationId: propertyTypes
+      summary: Посмотреть типы жилья
+      security: []
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PropertyType'
+              example:
+              - id: 81d9da83-6510-454d-8927-518e33dbf979
+                title: Квартира
+                is_published: true
+                created_at: '2026-12-04T22:49:38.197Z'
+                updated_at: '2026-12-04T22:49:38.197Z'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /properties:
+    get:
+      tags:
+      - Catalog
+      operationId: listProperties
+      summary: Найти опубликованные объявления
+      security: []
+      parameters:
+      - name: page
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+        description: Номер страницы.
+      - name: page_size
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+        description: Количество записей на страницу.
+      - name: type_id
+        in: query
+        schema:
+          type: string
+          format: uuid
+        description: Тип жилья из справочника.
+      - name: city
+        in: query
+        schema:
+          type: string
+        description: Часть названия города.
+      - name: min_price
+        in: query
+        schema:
+          type: number
+        description: Минимальная цена за сутки.
+      - name: max_price
+        in: query
+        schema:
+          type: number
+        description: Максимальная цена за сутки.
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PropertyList'
+              example:
+                items: []
+                total: 0
+        '500':
+          $ref: '#/components/responses/ServerError'
+    post:
+      tags:
+      - Catalog
+      operationId: createProperty
+      summary: Создать объявление
+      description: Чтобы объявление появилось в каталоге, укажите опубликованный тип
+        и is_published=true.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PropertyInput'
+            example:
+              type_id: 81d9da83-6510-454d-8927-518e33dbf979
+              title: Студия у метро
+              city: Санкт-Петербург
+              address: Учебный адрес, 10
+              price: 3200
+              is_published: true
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PropertyDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /properties/{id}:
+    get:
+      tags:
+      - Catalog
+      operationId: readProperty
+      summary: Открыть карточку жилья
+      security: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID ресурса.
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PropertyDetail'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    put:
+      tags:
+      - Catalog
+      operationId: updateProperty
+      summary: Изменить объявление
+      description: Обновляются переданные поля.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID ресурса.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PropertyUpdate'
+            example:
+              price: 3500
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PropertyDetail'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    delete:
+      tags:
+      - Catalog
+      operationId: deleteProperty
+      summary: Удалить объявление
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID ресурса.
+      responses:
+        '204':
+          description: Операция выполнена.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /properties/{propertyId}/photos:
+    post:
+      tags:
+      - Catalog
+      operationId: addPhoto
+      summary: Добавить фото по URL
+      parameters:
+      - name: propertyId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID ресурса.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PhotoInput'
+            example:
+              photo_url: https://example.test/flat.jpg
+              is_main: true
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Photo'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /properties/{propertyId}/conditions:
+    post:
+      tags:
+      - Catalog
+      operationId: addCondition
+      summary: Добавить условие аренды
+      parameters:
+      - name: propertyId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID ресурса.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConditionInput'
+            example:
+              text: Заезд после 14:00
+              sort_order: 1
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Condition'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /photos/{id}:
+    delete:
+      tags:
+      - Catalog
+      operationId: deletePhoto
+      summary: Удалить фото
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID ресурса.
+      responses:
+        '204':
+          description: Операция выполнена.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /conditions/{id}:
+    delete:
+      tags:
+      - Catalog
+      operationId: deleteCondition
+      summary: Удалить условие
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID ресурса.
+      responses:
+        '204':
+          description: Операция выполнена.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /deals:
+    post:
+      tags:
+      - Deals
+      operationId: createDeal
+      summary: Подать заявку на аренду
+      description: Арендатор подаёт заявку на чужое опубликованное жильё. Первичный
+        статус PENDING.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DealInput'
+            example:
+              property_id: 63e9c95b-4235-4f2a-83e4-d0b4d4a08400
+              start_date: '2027-01-15T12:00:00Z'
+              end_date: '2027-01-17T12:00:00Z'
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Deal'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /deals/{id}:
+    get:
+      tags:
+      - Deals
+      operationId: getDeal
+      summary: Открыть сделку
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID ресурса.
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Deal'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    patch:
+      tags:
+      - Deals
+      operationId: updateDeal
+      summary: Изменить статус сделки
+      description: Владелец подтверждает PENDING → ACTIVE. Завершение доступно из
+        PENDING или ACTIVE.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID ресурса.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StatusInput'
+            example:
+              status: ACTIVE
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Deal'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /me/renting:
+    get:
+      tags:
+      - Deals
+      operationId: renting
+      summary: Посмотреть свои заявки
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DealList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /me/owning/deals:
+    get:
+      tags:
+      - Deals
+      operationId: owningDeals
+      summary: Посмотреть сделки по моему жилью
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DealList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /messages:
+    get:
+      tags:
+      - Messaging
+      operationId: listMessages
+      summary: Посмотреть переписку
+      parameters:
+      - name: page
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+        description: Номер страницы.
+      - name: page_size
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+        description: Количество записей на страницу.
+      - name: property_id
+        in: query
+        schema:
+          type: string
+          format: uuid
+        description: Фильтр по жилью.
+      - name: after
+        in: query
+        schema:
+          type: string
+          format: date-time
+        description: Сообщения после даты.
+      - name: before
+        in: query
+        schema:
+          type: string
+          format: date-time
+        description: Сообщения до даты.
+      - name: order
+        in: query
+        schema:
+          type: string
+          enum:
+          - asc
+          - desc
+        description: Порядок по времени создания.
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    post:
+      tags:
+      - Messaging
+      operationId: sendMessage
+      summary: Отправить сообщение по объявлению
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageInput'
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /messages/{id}/read:
+    patch:
+      tags:
+      - Messaging
+      operationId: readMessage
+      summary: Отметить сообщение прочитанным
+      description: Запрос выполняет получатель сообщения.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID ресурса.
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Error:
+      type: object
+      properties:
+        code:
+          type: integer
+        message:
+          type: string
+      required:
+      - code
+      - message
+    Gateway:
+      type: object
+      properties:
+        service:
+          type: string
+        api_base:
+          type: string
+        try:
+          type: string
+      required:
+      - service
+      - api_base
+      - try
+    Profile:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        role:
+          type: string
+          enum:
+          - OWNER
+          - TENANT
+          - ADMIN
+        first_name:
+          type: string
+        last_name:
+          type: string
+        email:
+          type: string
+          format: email
+        is_verified:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - role
+      - first_name
+      - last_name
+      - email
+      - is_verified
+      - created_at
+      - updated_at
+    Session:
+      type: object
+      properties:
+        access_token:
+          type: string
+        refresh_token:
+          type: string
+          format: uuid
+        token_type:
+          type: string
+          enum:
+          - Bearer
+        user:
+          $ref: '#/components/schemas/Profile'
+      required:
+      - access_token
+      - refresh_token
+      - token_type
+      - user
+    SignUp:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+          minLength: 6
+        first_name:
+          type: string
+        last_name:
+          type: string
+        role:
+          type: string
+          enum:
+          - OWNER
+          - TENANT
+      required:
+      - email
+      - password
+      - first_name
+      - last_name
+      - role
+    Login:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+          minLength: 6
+      required:
+      - email
+      - password
+    Refresh:
+      type: object
+      properties:
+        refresh_token:
+          type: string
+          format: uuid
+      required:
+      - refresh_token
+    ResetRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+      required:
+      - email
+    ResetPassword:
+      type: object
+      properties:
+        reset_token:
+          type: string
+          format: uuid
+        new_password:
+          type: string
+          format: password
+          minLength: 6
+      required:
+      - reset_token
+      - new_password
+    OK:
+      type: object
+      properties:
+        ok:
+          type: boolean
+          const: true
+      required:
+      - ok
+    PropertyType:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        is_published:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - title
+      - is_published
+      - created_at
+      - updated_at
+    PropertyInput:
+      type: object
+      properties:
+        type_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        city:
+          type: string
+        address:
+          type: string
+        description:
+          type: string
+        price:
+          type: number
+          minimum: 0
+        is_published:
+          type: boolean
+      required:
+      - type_id
+      - title
+      - city
+      - address
+      - price
+    PropertyUpdate:
+      type: object
+      properties:
+        type_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        city:
+          type: string
+        address:
+          type: string
+        description:
+          type: string
+        price:
+          type: number
+          minimum: 0
+        is_published:
+          type: boolean
+    PropertyShort:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        owner_id:
+          type: string
+          format: uuid
+        type_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        city:
+          type: string
+        address:
+          type: string
+        price:
+          type: number
+        is_published:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - owner_id
+      - type_id
+      - title
+      - city
+      - address
+      - price
+      - is_published
+      - created_at
+      - updated_at
+    Photo:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        property_id:
+          type: string
+          format: uuid
+        photo_url:
+          type: string
+        is_main:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - property_id
+      - photo_url
+      - is_main
+      - created_at
+    PhotoInput:
+      type: object
+      properties:
+        photo_url:
+          type: string
+        is_main:
+          type: boolean
+      required:
+      - photo_url
+    Condition:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        property_id:
+          type: string
+          format: uuid
+        text:
+          type: string
+        sort_order:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - property_id
+      - text
+      - sort_order
+      - created_at
+    ConditionInput:
+      type: object
+      properties:
+        text:
+          type: string
+        sort_order:
+          type: integer
+      required:
+      - text
+    Deal:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        property_id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+          - PENDING
+          - ACTIVE
+          - COMPLETED
+        start_date:
+          type: string
+          format: date-time
+        end_date:
+          type: string
+          format: date-time
+        total_price:
+          type: number
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        property:
+          $ref: '#/components/schemas/PropertyShort'
+      required:
+      - id
+      - property_id
+      - tenant_id
+      - status
+      - start_date
+      - end_date
+      - total_price
+      - created_at
+      - updated_at
+    DealInput:
+      type: object
+      properties:
+        property_id:
+          type: string
+          format: uuid
+        start_date:
+          type: string
+          format: date-time
+        end_date:
+          type: string
+          format: date-time
+        total_price:
+          type: number
+      required:
+      - property_id
+      - start_date
+      - end_date
+    StatusInput:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - COMPLETED
+      required:
+      - status
+    Message:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        sender_id:
+          type: string
+          format: uuid
+        receiver_id:
+          type: string
+          format: uuid
+        property_id:
+          type: string
+          format: uuid
+        content:
+          type: string
+        is_read:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - sender_id
+      - receiver_id
+      - property_id
+      - content
+      - is_read
+      - created_at
+    MessageInput:
+      type: object
+      properties:
+        receiver_id:
+          type: string
+          format: uuid
+        property_id:
+          type: string
+          format: uuid
+        content:
+          type: string
+      required:
+      - receiver_id
+      - property_id
+      - content
+    History:
+      type: object
+      properties:
+        deals:
+          type: array
+          items:
+            $ref: '#/components/schemas/Deal'
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/Message'
+      required:
+      - deals
+      - messages
+    Ownership:
+      type: object
+      properties:
+        property:
+          $ref: '#/components/schemas/PropertyShort'
+        active_deals:
+          type: array
+          items:
+            $ref: '#/components/schemas/Deal'
+      required:
+      - property
+      - active_deals
+    PropertyDetail:
+      allOf:
+      - $ref: '#/components/schemas/PropertyShort'
+      - type: object
+        properties:
+          description:
+            type: string
+          photos:
+            type: array
+            items:
+              $ref: '#/components/schemas/Photo'
+          conditions:
+            type: array
+            items:
+              $ref: '#/components/schemas/Condition'
+          owner:
+            type: object
+            properties:
+              id:
+                type: string
+                format: uuid
+              first_name:
+                type: string
+              last_name:
+                type: string
+            required:
+            - id
+            - first_name
+            - last_name
+        required:
+        - description
+        - photos
+        - conditions
+        - owner
+    PropertyList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PropertyShort'
+        total:
+          type: integer
+      required:
+      - items
+      - total
+    DealList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Deal'
+        total:
+          type: integer
+      required:
+      - items
+      - total
+    MessageList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Message'
+        total:
+          type: integer
+      required:
+      - items
+      - total
+    OwnershipList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Ownership'
+        total:
+          type: integer
+      required:
+      - items
+      - total
+  responses:
+    Unauthorized:
+      description: Нужны действующие учётные данные или токен.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: 401
+            message: Нужно войти
+    Forbidden:
+      description: У пользователя нет права на эту операцию.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: 403
+            message: Нельзя так
+    NotFound:
+      description: Объект не найден или недоступен.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: 404
+            message: Не нашлось
+    Conflict:
+      description: Операция конфликтует с текущим состоянием.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: 409
+            message: Уже есть или не подходит
+    Validation:
+      description: Проверьте поля и допустимые значения запроса.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: 422
+            message: Данные кривые
+    ServerError:
+      description: Приложение не смогло обработать запрос.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: 500
+            message: Сервер упал

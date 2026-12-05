@@ -10,6 +10,7 @@ import { requireAuth } from "../../../packages/shared/src/authMiddleware";
 import { wrap } from "../../../packages/shared/src/wrap";
 import { errorHandler } from "../../../packages/shared/src/errorHandler";
 import * as orch from "./orchestration";
+import { swagger } from "./swagger";
 
 import * as Sentry from "@sentry/node";
 
@@ -30,6 +31,8 @@ const MESSAGING_URL = process.env.MESSAGING_URL || "http://localhost:3004";
 const app = express();
 app.use(cors());
 app.use(express.json());
+
+app.use("/api-docs", swagger);
 
 app.use((_req, res, next) => {
   const release = process.env.RENT_RELEASE;
