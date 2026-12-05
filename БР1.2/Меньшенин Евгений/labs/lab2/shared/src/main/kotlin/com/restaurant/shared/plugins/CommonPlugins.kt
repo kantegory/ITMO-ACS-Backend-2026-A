@@ -21,6 +21,13 @@ import io.ktor.server.response.respond
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.json.Json
 import org.slf4j.MDC
+import io.ktor.server.metrics.micrometer.MicrometerMetrics
+import io.ktor.server.routing.get
+import io.ktor.server.routing.routing
+import io.ktor.server.response.respondText
+import io.micrometer.prometheusmetrics.PrometheusConfig
+import io.micrometer.prometheusmetrics.PrometheusMeterRegistry
+import io.micrometer.core.instrument.distribution.DistributionStatisticConfig
 import java.util.UUID
 
 data class UserContext(val userId: Int, val role: String)
@@ -37,6 +44,18 @@ fun ApplicationCall.requestId(): String =
     request.headers["X-Request-Id"] ?: UUID.randomUUID().toString()
 
 fun Application.configureCommonPlugins() {
+    val prometheus = PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
+    install(MicrometerMetrics) {
+        registry = prometheus
+        distributionStatisticConfig = DistributionStatisticConfig.Builder()
+            .percentilesHistogram(true)
+            .build()
+    }
+    routing {
+        get("/metrics") {
+            call.respondText(prometheus.scrape())
+        }
+    }
     install(ContentNegotiation) {
         json(Json { prettyPrint = true; isLenient = true; ignoreUnknownKeys = true })
     }

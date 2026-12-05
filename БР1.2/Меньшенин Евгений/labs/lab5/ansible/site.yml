@@ -1,0 +1,131 @@
+---
+- name: Provision the restaurant Kubernetes VM
+  hosts: restaurant
+  become: true
+  gather_facts: true
+  pre_tasks:
+    - name: Require a supported Ubuntu LTS on x86_64
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'Ubuntu'
+          - ansible_facts.distribution_version in ['24.04', '26.04']
+          - ansible_facts.architecture == 'x86_64'
+        fail_msg: This playbook targets Ubuntu 24.04 or 26.04 amd64.
+    - name: Require the K3s server minimum capacity before changing the host
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.processor_vcpus | int >= k3s_min_vcpus | int
+          - ansible_facts.memtotal_mb | int >= k3s_min_memory_mb | int
+        fail_msg: >-
+          K3s requires at least {{ k3s_min_vcpus }} vCPUs and
+          {{ k3s_min_memory_mb }} MiB RAM before application resources.
+          This host has {{ ansible_facts.processor_vcpus }} vCPU(s) and
+          {{ ansible_facts.memtotal_mb }} MiB RAM. Resize it before provisioning.
+  tasks:
+    - name: Install system packages
+      ansible.builtin.apt:
+        name: "{{ system_packages }}"
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+    - name: Disable active swap
+      ansible.builtin.command: swapoff -a
+      when: ansible_facts.swaptotal_mb | int > 0
+      changed_when: true
+    - name: Remove persistent swap entries
+      ansible.builtin.replace:
+        path: /etc/fstab
+        regexp: '^(?!#)(.*\s+swap\s+.*)$'
+        replace: '# \1'
+    - name: Configure kernel modules
+      ansible.builtin.copy:
+        dest: /etc/modules-load.d/restaurant.conf
+        content: "overlay\nbr_netfilter\n"
+        mode: '0644'
+    - name: Load kernel modules
+      ansible.builtin.command: "modprobe {{ item }}"
+      loop: [overlay, br_netfilter]
+      changed_when: false
+    - name: Enable Kubernetes network forwarding
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/90-restaurant.conf
+        mode: '0644'
+        content: |
+          net.ipv4.ip_forward=1
+          net.bridge.bridge-nf-call-iptables=1
+          net.bridge.bridge-nf-call-ip6tables=1
+      notify: Apply sysctl
+    - name: Create K3s configuration directory
+      ansible.builtin.file:
+        path: /etc/rancher/k3s
+        state: directory
+        mode: '0700'
+    - name: Configure K3s and protect cluster credentials
+      ansible.builtin.copy:
+        dest: /etc/rancher/k3s/config.yaml
+        mode: '0600'
+        content: |
+          write-kubeconfig-mode: "0600"
+          tls-san:
+            - "{{ k3s_public_address }}"
+          secrets-encryption: true
+          disable: {{ k3s_disable_components | to_json }}
+          kubelet-arg:
+            - "system-reserved=cpu=500m,memory=1Gi"
+      notify: Restart K3s
+    - name: Download a versioned K3s binary with checksum verification
+      ansible.builtin.get_url:
+        url: "https://github.com/k3s-io/k3s/releases/download/{{ k3s_version }}/k3s"
+        dest: /usr/local/bin/k3s
+        checksum: "sha256:https://github.com/k3s-io/k3s/releases/download/{{ k3s_version }}/sha256sum-amd64.txt"
+        mode: '0755'
+      notify: Restart K3s
+    - name: Install the K3s systemd unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/k3s.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Restaurant Kubernetes server
+          Wants=network-online.target
+          After=network-online.target
+          [Service]
+          Type=notify
+          ExecStart=/usr/local/bin/k3s server
+          KillMode=process
+          Delegate=yes
+          LimitNOFILE=1048576
+          LimitNPROC=infinity
+          LimitCORE=infinity
+          TasksMax=infinity
+          Restart=always
+          RestartSec=5
+          [Install]
+          WantedBy=multi-user.target
+      notify: Restart K3s
+    - name: Apply network changes before starting Kubernetes
+      ansible.builtin.meta: flush_handlers
+    - name: Start K3s on boot
+      ansible.builtin.systemd_service:
+        name: k3s
+        enabled: true
+        state: started
+        daemon_reload: true
+    - name: Wait for the Kubernetes API
+      ansible.builtin.command: /usr/local/bin/k3s kubectl get --raw=/readyz
+      register: api_ready
+      until: api_ready.rc == 0
+      retries: 30
+      delay: 10
+      changed_when: false
+      when: not ansible_check_mode
+  handlers:
+    - name: Apply sysctl
+      ansible.builtin.command: sysctl -p /etc/sysctl.d/90-restaurant.conf
+      changed_when: true
+    - name: Restart K3s
+      ansible.builtin.systemd_service:
+        name: k3s
+        daemon_reload: true
+        enabled: true
+        state: restarted

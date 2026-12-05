@@ -16,6 +16,8 @@ dependencies {
     api("io.ktor:ktor-serialization-kotlinx-json:3.4.0")
     api("io.ktor:ktor-server-status-pages:3.4.0")
     api("io.ktor:ktor-server-cors:3.4.0")
+    api("io.ktor:ktor-server-metrics-micrometer:3.4.0")
+    api("io.micrometer:micrometer-registry-prometheus:1.14.4")
     api("io.ktor:ktor-server-auth:3.4.0")
 
     api("io.ktor:ktor-client-core:3.4.0")

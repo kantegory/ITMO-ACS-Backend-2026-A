@@ -1,0 +1,52 @@
+{{- range .Values.services }}
+{{- if .database }}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: {{ .database }}-db}
+spec:
+  clusterIP: None
+  selector: {app: {{ .database }}-db}
+  ports: [{name: postgres, port: 5432, targetPort: 5432}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: {{ .database }}-db}
+spec:
+  serviceName: {{ .database }}-db
+  replicas: 1
+  selector:
+    matchLabels: {app: {{ .database }}-db}
+  template:
+    metadata:
+      labels: {app: {{ .database }}-db, tier: database}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {fsGroup: 70}
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports: [{containerPort: 5432}]
+          env:
+            - {name: POSTGRES_DB, value: {{ .database }}_db}
+            - {name: POSTGRES_USER, value: restaurant}
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ $.Values.existingSecret }}, key: {{ .database }}_password}
+          readinessProbe:
+            exec: {command: [sh, -c, 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"']}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: {{ $.Values.persistence.storageClass | quote }}
+        resources:
+          requests: {storage: {{ $.Values.persistence.databaseSize }}}
+{{- end }}
+{{- end }}
