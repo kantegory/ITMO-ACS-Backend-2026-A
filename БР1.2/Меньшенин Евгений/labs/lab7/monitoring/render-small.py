@@ -9,13 +9,15 @@ resources={
  'node-exporter':('16Mi','48Mi'), 'kube-state-metrics':('16Mi','48Mi'),
  'blackbox':('8Mi','32Mi'),
 }
+cpu_requests={'prometheus':'25m','loki':'25m','grafana':'50m','alloy':'25m',
+              'node-exporter':'10m','kube-state-metrics':'10m','blackbox':'10m'}
 docs=list(yaml.safe_load_all((here/'stack.yaml').read_text()))
 for obj in docs:
     name=obj['metadata']['name']
     if obj['kind'] in ('Deployment','DaemonSet') and name in resources:
         request,limit=resources[name]
         c=obj['spec']['template']['spec']['containers'][0]
-        c['resources']={'requests':{'cpu':'5m','memory':request},'limits':{'cpu':'500m','memory':limit}}
+        c['resources']={'requests':{'cpu':cpu_requests[name],'memory':request},'limits':{'cpu':'500m','memory':limit}}
         c.setdefault('env',[]).append({'name':'GOMEMLIMIT','value':str(int(int(limit[:-2])*0.7))+'MiB'})
         if name=='prometheus':
             c['args']=[a.replace('retention.time=4d','retention.time=1d') for a in c['args']]
