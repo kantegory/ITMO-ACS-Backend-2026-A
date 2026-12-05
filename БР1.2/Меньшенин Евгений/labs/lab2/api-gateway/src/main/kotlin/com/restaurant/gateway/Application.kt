@@ -57,9 +57,9 @@ fun Application.module() {
     val client = HttpClient(CIO) {
         install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
         install(HttpTimeout) {
-            requestTimeoutMillis = 30_000
+            requestTimeoutMillis = ServiceEnv.timeoutMillis("GATEWAY_HTTP_TIMEOUT_MS", 30_000)
             connectTimeoutMillis = 5_000
-            socketTimeoutMillis = 30_000
+            socketTimeoutMillis = ServiceEnv.timeoutMillis("GATEWAY_HTTP_TIMEOUT_MS", 30_000)
         }
     }
 

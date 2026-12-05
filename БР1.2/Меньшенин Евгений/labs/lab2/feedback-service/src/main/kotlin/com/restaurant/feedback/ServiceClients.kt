@@ -2,6 +2,7 @@ package com.restaurant.feedback
 
 import com.restaurant.shared.auth.ServiceEnv
 import com.restaurant.shared.http.ServiceHttpClient
+import com.restaurant.shared.http.valueOrNotFound
 import com.restaurant.shared.http.ServiceResult
 import com.restaurant.shared.models.BatchUsersRequest
 import com.restaurant.shared.models.BatchUsersResponse
@@ -18,16 +19,10 @@ class ServiceClients {
     private val http = ServiceHttpClient(ServiceEnv.serviceToken)
 
     suspend fun getUser(userId: Int, requestId: String?): InternalUserResponse? =
-        when (val r = http.get<InternalUserResponse>("$identityUrl/internal/users/$userId", requestId)) {
-            is ServiceResult.Success -> r.value
-            else -> null
-        }
+        http.get<InternalUserResponse>("$identityUrl/internal/users/$userId", requestId).valueOrNotFound()
 
     suspend fun getRestaurant(restaurantId: Int, requestId: String?): InternalRestaurantResponse? =
-        when (val r = http.get<InternalRestaurantResponse>("$restaurantUrl/internal/restaurants/$restaurantId", requestId)) {
-            is ServiceResult.Success -> r.value
-            else -> null
-        }
+        http.get<InternalRestaurantResponse>("$restaurantUrl/internal/restaurants/$restaurantId", requestId).valueOrNotFound()
 
     suspend fun batchUsers(userIds: List<Int>, requestId: String?): BatchUsersResponse =
         when (val r = http.post<BatchUsersResponse>("$identityUrl/internal/users/batch", requestId) {

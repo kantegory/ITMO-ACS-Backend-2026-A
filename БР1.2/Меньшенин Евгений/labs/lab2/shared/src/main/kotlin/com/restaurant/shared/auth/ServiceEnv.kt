@@ -1,6 +1,13 @@
 package com.restaurant.shared.auth
 
 object ServiceEnv {
+    fun timeoutMillis(name: String, default: Long): Long {
+        val raw = System.getenv(name) ?: return default
+        return requireNotNull(raw.toLongOrNull()?.takeIf { it > 0 }) {
+            "$name must be a positive number of milliseconds"
+        }
+    }
+
     val serviceToken: String
         get() = System.getenv("SERVICE_TOKEN")?.takeIf { it.isNotBlank() } ?: "dev-service-token"
 

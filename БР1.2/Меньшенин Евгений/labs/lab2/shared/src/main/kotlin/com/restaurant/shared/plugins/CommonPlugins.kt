@@ -1,6 +1,7 @@
 package com.restaurant.shared.plugins
 
 import com.restaurant.shared.auth.ServiceEnv
+import com.restaurant.shared.http.DependencyUnavailableException
 import com.restaurant.shared.models.ApiError
 import com.restaurant.shared.models.LegacyErrorResponse
 import io.ktor.http.HttpHeaders
@@ -74,6 +75,9 @@ fun Application.configureCommonPlugins() {
         allowMethod(HttpMethod.Options)
     }
     install(StatusPages) {
+        exception<DependencyUnavailableException> { call, _ ->
+            call.respond(HttpStatusCode.ServiceUnavailable, ApiError("DEPENDENCY_UNAVAILABLE", "Dependency service is unavailable"))
+        }
         exception<Throwable> { call, cause ->
             call.respond(
                 HttpStatusCode.InternalServerError,

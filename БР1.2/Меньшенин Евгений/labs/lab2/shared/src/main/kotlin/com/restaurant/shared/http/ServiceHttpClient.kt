@@ -1,6 +1,7 @@
 package com.restaurant.shared.http
 
 import com.restaurant.shared.models.ApiError
+import com.restaurant.shared.auth.ServiceEnv
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.engine.cio.CIO
@@ -16,7 +17,11 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 
-class ServiceHttpClient(serviceToken: String) {
+class ServiceHttpClient(
+    serviceToken: String,
+    timeoutMillis: Long = ServiceEnv.timeoutMillis("INTERNAL_HTTP_TIMEOUT_MS", 3_000),
+) {
+    init { require(timeoutMillis > 0) }
     private val token = serviceToken
 
     val client = HttpClient(CIO) {
@@ -24,9 +29,9 @@ class ServiceHttpClient(serviceToken: String) {
             json(Json { ignoreUnknownKeys = true; isLenient = true })
         }
         install(HttpTimeout) {
-            requestTimeoutMillis = 3_000
-            connectTimeoutMillis = 3_000
-            socketTimeoutMillis = 3_000
+            requestTimeoutMillis = timeoutMillis
+            connectTimeoutMillis = minOf(timeoutMillis, 5_000)
+            socketTimeoutMillis = timeoutMillis
         }
     }
 
@@ -92,4 +97,13 @@ sealed class ServiceResult<out T> {
     data class Success<T>(val value: T) : ServiceResult<T>()
     data class Failure(val status: HttpStatusCode, val error: ApiError?, val raw: String) : ServiceResult<Nothing>()
     data class Error(val exception: Exception) : ServiceResult<Nothing>()
+}
+
+class DependencyUnavailableException(cause: Throwable? = null) :
+    RuntimeException("Dependency service is unavailable", cause)
+
+fun <T> ServiceResult<T>.valueOrNotFound(): T? = when (this) {
+    is ServiceResult.Success -> value
+    is ServiceResult.Failure -> if (status == HttpStatusCode.NotFound) null else throw DependencyUnavailableException()
+    is ServiceResult.Error -> throw DependencyUnavailableException(exception)
 }

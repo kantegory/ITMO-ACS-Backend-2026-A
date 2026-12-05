@@ -7,7 +7,7 @@ COPY openapi ./openapi
 COPY shared ./shared
 COPY api-gateway ./api-gateway
 
-RUN chmod +x gradlew && ./gradlew :api-gateway:installDist --no-daemon
+RUN chmod +x gradlew && ./gradlew :shared:test :api-gateway:installDist --no-daemon
 
 FROM eclipse-temurin:21-jre
 LABEL org.opencontainers.image.description="API Gateway — single entry point and request routing"

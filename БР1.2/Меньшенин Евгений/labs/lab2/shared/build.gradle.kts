@@ -11,6 +11,7 @@ kotlin {
 }
 
 dependencies {
+    testImplementation(kotlin("test-junit"))
     api(ktorLibs.server.core)
     api("io.ktor:ktor-server-content-negotiation:3.4.0")
     api("io.ktor:ktor-serialization-kotlinx-json:3.4.0")

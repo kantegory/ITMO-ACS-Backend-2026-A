@@ -2,6 +2,7 @@ package com.restaurant.booking
 
 import com.restaurant.shared.auth.ServiceEnv
 import com.restaurant.shared.http.ServiceHttpClient
+import com.restaurant.shared.http.valueOrNotFound
 import com.restaurant.shared.http.ServiceResult
 import com.restaurant.shared.models.ApiError
 import com.restaurant.shared.models.AvailabilityCheckRequest
@@ -24,22 +25,13 @@ class ServiceClients {
     private val http = ServiceHttpClient(ServiceEnv.serviceToken)
 
     suspend fun getUser(userId: Int, requestId: String?): InternalUserResponse? =
-        when (val r = http.get<InternalUserResponse>("$identityUrl/internal/users/$userId", requestId)) {
-            is ServiceResult.Success -> r.value
-            else -> null
-        }
+        http.get<InternalUserResponse>("$identityUrl/internal/users/$userId", requestId).valueOrNotFound()
 
     suspend fun getRestaurant(restaurantId: Int, requestId: String?): InternalRestaurantResponse? =
-        when (val r = http.get<InternalRestaurantResponse>("$restaurantUrl/internal/restaurants/$restaurantId", requestId)) {
-            is ServiceResult.Success -> r.value
-            else -> null
-        }
+        http.get<InternalRestaurantResponse>("$restaurantUrl/internal/restaurants/$restaurantId", requestId).valueOrNotFound()
 
     suspend fun getTable(tableId: Int, requestId: String?): InternalTableResponse? =
-        when (val r = http.get<InternalTableResponse>("$availabilityUrl/internal/tables/$tableId", requestId)) {
-            is ServiceResult.Success -> r.value
-            else -> null
-        }
+        http.get<InternalTableResponse>("$availabilityUrl/internal/tables/$tableId", requestId).valueOrNotFound()
 
     suspend fun checkAvailability(request: AvailabilityCheckRequest, requestId: String?): Pair<Boolean, ApiError?> =
         when (val r = http.post<AvailabilityCheckResponse>("$availabilityUrl/internal/availability/check", requestId) {
