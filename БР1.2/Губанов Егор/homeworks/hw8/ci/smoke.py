@@ -21,7 +21,7 @@ def call(path, *, expected=200, data=None, token=None):
         response = urlopen(request, timeout=5)
     except HTTPError as error:
         response = error
-    except (URLError, TimeoutError) as error:
+    except OSError as error:
         raise RuntimeError(f"Запрос к {path} не прошёл. {error}") from error
 
     with response:
