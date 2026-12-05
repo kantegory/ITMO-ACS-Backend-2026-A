@@ -40,10 +40,20 @@ def main():
         "kind": "Kustomization",
         "resources": ["application.yaml"],
         "images": images,
-        "patches": [{
-            "target": {"kind": "Deployment", "name": "gateway", "namespace": "rent"},
-            "patch": json.dumps(patch),
-        }],
+        "patches": [
+            {
+                "target": {"kind": "Deployment", "namespace": "rent"},
+                "patch": json.dumps([{
+                    "op": "add",
+                    "path": "/spec/template/spec/imagePullSecrets",
+                    "value": [{"name": "rent-ghcr"}],
+                }]),
+            },
+            {
+                "target": {"kind": "Deployment", "name": "gateway", "namespace": "rent"},
+                "patch": json.dumps(patch),
+            },
+        ],
     }
 
     try:
