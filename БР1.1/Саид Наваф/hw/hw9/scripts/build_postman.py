@@ -430,6 +430,25 @@ collection = {
 }
 
 
+NUMERIC_VARIABLES = ("categoryId", "vacancyId", "resumeId", "applicationId")
+
+
+def unquote_numeric(node):
+    if isinstance(node, dict):
+        body = node.get("body")
+        if isinstance(body, dict) and body.get("mode") == "raw":
+            for name in NUMERIC_VARIABLES:
+                body["raw"] = body["raw"].replace('"{{%s}}"' % name, "{{%s}}" % name)
+        for value in node.values():
+            unquote_numeric(value)
+    elif isinstance(node, list):
+        for value in node:
+            unquote_numeric(value)
+
+
+unquote_numeric(collection)
+
+
 def environment(name, base):
     return {
         "id": str(uuid.uuid4()),
