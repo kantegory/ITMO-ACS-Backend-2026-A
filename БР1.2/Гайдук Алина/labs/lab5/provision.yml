@@ -1,0 +1,85 @@
+---
+- name: Подготовка Ubuntu для RecipeHub
+  hosts: recipehub
+  become: true
+
+  tasks:
+    - name: Проверить версию Ubuntu
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'Ubuntu'
+          - ansible_facts.distribution_release == 'noble'
+
+    - name: Расширить корневой том из свободного места LVM
+      community.general.lvol:
+        vg: "{{ recipehub_root_volume.vg }}"
+        lv: "{{ recipehub_root_volume.lv }}"
+        size: "{{ recipehub_root_volume.size }}"
+        resizefs: true
+        shrink: false
+      when: recipehub_root_volume is defined
+
+    - name: Установить Nginx и системные зависимости
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - nginx
+          - openssl
+          - python3-debian
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+        lock_timeout: 180
+
+    - name: Подготовить каталог ключей APT
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Загрузить ключ репозитория Docker
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/ubuntu/gpg
+        dest: /etc/apt/keyrings/docker.asc
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Подключить официальный репозиторий Docker
+      ansible.builtin.deb822_repository:
+        name: docker
+        types: deb
+        uris: https://download.docker.com/linux/ubuntu
+        suites: "{{ ansible_facts.distribution_release }}"
+        components: stable
+        signed_by: /etc/apt/keyrings/docker.asc
+        state: present
+
+    - name: Обновить индексы APT после подключения репозитория
+      ansible.builtin.apt:
+        update_cache: true
+        lock_timeout: 180
+      changed_when: false
+
+    - name: Установить Docker Engine, Buildx и Compose
+      ansible.builtin.apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-buildx-plugin
+          - docker-compose-plugin
+        state: present
+        lock_timeout: 180
+
+    - name: Запустить Docker и Nginx и включить их автозапуск
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop:
+        - docker
+        - nginx
