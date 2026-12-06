@@ -1,8 +1,9 @@
 import 'reflect-metadata';
 import { app } from './app';
+import { backfillCompanyEvents } from './config/backfill-company-events';
 import { AppDataSource } from './config/database';
 import { settings } from './config/settings';
-import { setupExchanges } from '../event-bus';
+import { setupExchanges, startOutbox } from 'event-bus';
 import { startCompanyConsumer } from './consumers/user.consumer';
 
 async function bootstrap() {
@@ -11,6 +12,8 @@ async function bootstrap() {
     console.log('Company Service: Database connected');
 
     await setupExchanges();
+    await startOutbox(AppDataSource);
+    await backfillCompanyEvents();
     console.log('Company Service: RabbitMQ exchanges configured');
     
     await startCompanyConsumer();

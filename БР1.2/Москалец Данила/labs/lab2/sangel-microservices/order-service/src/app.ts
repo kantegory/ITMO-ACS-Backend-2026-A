@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
+import internalRoutes from './modules/internal/internal.routes';
 import requestRoutes from './modules/request/request.routes';
 import reviewRoutes from './modules/review/review.routes';
 import favoriteRoutes from './modules/favorite/favorite.routes';
@@ -24,6 +25,8 @@ app.get('/health', (req, res) => {
 app.use('/api/v1', requestRoutes);
 app.use('/api/v1', reviewRoutes);
 app.use('/api/v1', favoriteRoutes);
+
+app.use('/internal', internalRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

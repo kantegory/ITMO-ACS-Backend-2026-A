@@ -16,7 +16,7 @@ export type CreateReviewDto = z.infer<typeof CreateReviewSchema>['body'];
 // List Reviews Query
 export const ReviewListQuerySchema = z.object({
   query: z.object({
-    page: z.coerce.number().int().min(1).default(1),
+    page: z.coerce.number().int().min(1).max(10000000).default(1),
     page_size: z.coerce.number().int().min(1).max(100).default(20),
     sort_by: z.enum(['created_at', 'rating']).default('created_at'),
     sort_order: z.enum(['asc', 'desc']).default('desc'),

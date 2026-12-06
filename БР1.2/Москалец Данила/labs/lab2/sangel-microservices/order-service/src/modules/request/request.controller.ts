@@ -1,12 +1,12 @@
-import { Response } from 'express';
+import { Response, NextFunction } from 'express';
 import { RequestService } from './request.service';
 import { successResponse, errorResponse } from '../../common/dto';
 import { AuthRequest } from '../../middleware/auth.middleware';
-import { getPaginationParams, buildPaginatedResponse } from '../../common/pagination';
+import { buildPaginatedResponse } from '../../common/pagination';
 import { RequestListQuerySchema } from './request.dto';
 import { parseIdParam } from '../../utils/parse-id-param';
-import axios from 'axios';
-import { settings } from '../../config/settings';
+import { Request } from '../../entities/request.entity';
+import { getCompanyInfo, getServiceInfo, getUserInfo } from '../../utils/services-client';
 
 export class RequestController {
   private requestService: RequestService;
@@ -15,15 +15,12 @@ export class RequestController {
     this.requestService = new RequestService();
   }
 
-  getMyRequests = async (req: AuthRequest, res: Response) => {
+  getMyRequests = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user?.userId!;
       const validated = RequestListQuerySchema.parse({ query: req.query });
       
-      const [requests, total] = await this.requestService.findUserRequests(
-        userId,
-        validated.query
-      );
+      const [requests, total] = await this.requestService.list(validated.query, { user_id: userId });
       
       const enriched = await this.enrichRequests(requests);
       res.status(200).json(successResponse(
@@ -32,30 +29,27 @@ export class RequestController {
           page_size: validated.query.page_size,
         })
       ));
-    } catch (error: any) {
-      res.status(400).json(errorResponse(400, error.message));
+    } catch (error) {
+      next(error);
     }
   };
 
-  getCompanyRequests = async (req: AuthRequest, res: Response) => {
+  getCompanyRequests = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const companyId = parseIdParam(req.params.company_id, 'company_id');
       const userId = req.user?.userId!;
       const isAdmin = req.user?.role === 'ADMIN';
       
-      const companyResponse = await axios.get(`${settings.companyServiceUrl}/api/v1/companies/${companyId}`);
-      const company = companyResponse.data.data;
-      
-      if (company.owner.id !== userId && !isAdmin) {
+      const company = await getCompanyInfo(companyId);
+      if (!company) throw new Error('Company not found');
+
+      if (company.owner_id !== userId && !isAdmin) {
         return res.status(403).json(errorResponse(403, 'Forbidden'));
       }
       
       const validated = RequestListQuerySchema.parse({ query: req.query });
       
-      const [requests, total] = await this.requestService.findCompanyRequests(
-        companyId,
-        validated.query
-      );
+      const [requests, total] = await this.requestService.list(validated.query, { company_id: companyId });
       
       const enriched = await this.enrichRequests(requests);
       res.status(200).json(successResponse(
@@ -68,12 +62,12 @@ export class RequestController {
       if (error.message === 'Company not found') {
         res.status(404).json(errorResponse(404, error.message));
       } else {
-        res.status(400).json(errorResponse(400, error.message));
+        next(error);
       }
     }
   };
 
-  createRequest = async (req: AuthRequest, res: Response) => {
+  createRequest = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user?.userId!;
       const serviceId = parseIdParam(req.params.service_id, 'service_id');
@@ -89,12 +83,12 @@ export class RequestController {
       } else if (error.message === 'You already have a pending request for this service') {
         res.status(409).json(errorResponse(409, error.message));
       } else {
-        res.status(400).json(errorResponse(400, error.message));
+        next(error);
       }
     }
   };
 
-  getRequest = async (req: AuthRequest, res: Response) => {
+  getRequest = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const requestId = parseIdParam(req.params.request_id, 'request_id');
       const userId = req.user?.userId!;
@@ -102,10 +96,7 @@ export class RequestController {
       
       const request = await this.requestService.findById(requestId);
       
-      const service = await this.getServiceInfo(request.service_id);
-      const isOwner = service.company_id ? true : false; // Simplified, needs proper check
-      
-      if (request.user_id !== userId && !isOwner && !isAdmin) {
+      if (request.user_id !== userId && !await this.requestService.canManage(request, userId, isAdmin)) {
         return res.status(403).json(errorResponse(403, 'Forbidden'));
       }
       
@@ -115,12 +106,12 @@ export class RequestController {
       if (error.message === 'Request not found') {
         res.status(404).json(errorResponse(404, error.message));
       } else {
-        res.status(400).json(errorResponse(400, error.message));
+        next(error);
       }
     }
   };
 
-  updateStatus = async (req: AuthRequest, res: Response) => {
+  updateStatus = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const requestId = parseIdParam(req.params.request_id, 'request_id');
       const userId = req.user?.userId!;
@@ -134,15 +125,17 @@ export class RequestController {
         res.status(404).json(errorResponse(404, error.message));
       } else if (error.message === 'Forbidden') {
         res.status(403).json(errorResponse(403, error.message));
+      } else if (error.message === 'Request status was already changed') {
+        res.status(409).json(errorResponse(409, error.message));
       } else if (error.message?.startsWith('Cannot change status')) {
         res.status(400).json(errorResponse(400, error.message));
       } else {
-        res.status(400).json(errorResponse(400, error.message));
+        next(error);
       }
     }
   };
 
-  cancelRequest = async (req: AuthRequest, res: Response) => {
+  cancelRequest = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const requestId = parseIdParam(req.params.request_id, 'request_id');
       const userId = req.user?.userId!;
@@ -155,47 +148,28 @@ export class RequestController {
         res.status(404).json(errorResponse(404, error.message));
       } else if (error.message === 'Forbidden') {
         res.status(403).json(errorResponse(403, error.message));
+      } else if (error.message === 'Request status was already changed') {
+        res.status(409).json(errorResponse(409, error.message));
       } else if (error.message?.startsWith('Cannot cancel')) {
         res.status(400).json(errorResponse(400, error.message));
       } else {
-        res.status(400).json(errorResponse(400, error.message));
+        next(error);
       }
     }
   };
 
-  private async getServiceInfo(serviceId: number): Promise<any> {
-    try {
-      const response = await axios.get(`${settings.companyServiceUrl}/api/v1/services/${serviceId}`);
-      return response.data.data;
-    } catch (error: any) {
-      return null;
-    }
-  }
-
-  private async getUserInfo(userId: number): Promise<any> {
-    try {
-      const response = await axios.get(`${settings.userServiceUrl}/internal/users/${userId}`);
-      return response.data;
-    } catch (error: any) {
-      return null;
-    }
-  }
-
-  private async enrichRequests(requests: any[]): Promise<any[]> {
-    const enriched = [];
-    for (const request of requests) {
-      const service = await this.getServiceInfo(request.service_id);
-      const user = await this.getUserInfo(request.user_id);
-      
-      enriched.push({
+  async enrichRequests(requests: Request[]) {
+    return Promise.all(requests.map(async (request) => {
+      const [service, user] = await Promise.all([
+        getServiceInfo(request.service_id).catch(() => null),
+        getUserInfo(request.user_id).catch(() => null),
+      ]);
+      return {
         id: request.id,
         service: service ? {
           id: service.id,
           name: service.name,
-          company: {
-            id: service.company_id,
-            title: service.company_title || '',
-          },
+          company: { id: service.company_id, title: service.company_title },
         } : null,
         user: user ? {
           id: user.id,
@@ -207,8 +181,7 @@ export class RequestController {
         reply: request.reply,
         created_at: request.created_at,
         updated_at: request.updated_at,
-      });
-    }
-    return enriched;
+      };
+    }));
   }
 }

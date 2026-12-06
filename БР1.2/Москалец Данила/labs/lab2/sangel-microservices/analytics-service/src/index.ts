@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { app } from './app';
 import { settings } from './config/settings';
 import { startAnalyticsConsumer } from './consumers/all.consumer';
-import { setupExchanges } from '../event-bus';
+import { setupExchanges } from 'event-bus';
 
 async function bootstrap() {
   try {

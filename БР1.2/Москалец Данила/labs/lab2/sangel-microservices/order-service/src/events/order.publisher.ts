@@ -1,19 +1,10 @@
-import { publishEvent, Exchanges, RoutingKeys, setupExchanges } from '../../event-bus';
+import { EntityManager } from 'typeorm';
+import { enqueueEvent, Exchanges, RoutingKeys } from 'event-bus';
 import { Request } from '../entities/request.entity';
 import { Review } from '../entities/review.entity';
 
-let exchangesSetup = false;
-
-async function ensureExchanges(): Promise<void> {
-  if (!exchangesSetup) {
-    await setupExchanges();
-    exchangesSetup = true;
-  }
-}
-
-export async function publishRequestCreated(request: Request): Promise<void> {
-  await ensureExchanges();
-  await publishEvent(Exchanges.REQUEST, RoutingKeys.REQUEST_CREATED, {
+export async function queueRequestCreated(transaction: EntityManager, request: Request): Promise<void> {
+  await enqueueEvent(transaction, Exchanges.REQUEST, RoutingKeys.REQUEST_CREATED, {
     requestId: request.id,
     serviceId: request.service_id,
     userId: request.user_id,
@@ -21,14 +12,14 @@ export async function publishRequestCreated(request: Request): Promise<void> {
   });
 }
 
-export async function publishRequestStatusChanged(
+export async function queueRequestStatusChanged(
+  transaction: EntityManager,
   requestId: number,
   oldStatus: string,
   newStatus: string,
   changedBy: number
 ): Promise<void> {
-  await ensureExchanges();
-  await publishEvent(Exchanges.REQUEST, RoutingKeys.REQUEST_STATUS_CHANGED, {
+  await enqueueEvent(transaction, Exchanges.REQUEST, RoutingKeys.REQUEST_STATUS_CHANGED, {
     requestId,
     oldStatus,
     newStatus,
@@ -36,9 +27,8 @@ export async function publishRequestStatusChanged(
   });
 }
 
-export async function publishReviewCreated(review: Review): Promise<void> {
-  await ensureExchanges();
-  await publishEvent(Exchanges.REVIEW, RoutingKeys.REVIEW_CREATED, {
+export async function queueReviewCreated(transaction: EntityManager, review: Review): Promise<void> {
+  await enqueueEvent(transaction, Exchanges.REVIEW, RoutingKeys.REVIEW_CREATED, {
     reviewId: review.id,
     serviceId: review.service_id,
     userId: review.user_id,

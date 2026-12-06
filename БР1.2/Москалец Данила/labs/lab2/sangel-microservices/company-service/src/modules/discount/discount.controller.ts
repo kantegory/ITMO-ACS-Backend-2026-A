@@ -1,4 +1,4 @@
-import { Request, Response } from 'express';
+import { Request, Response, NextFunction } from 'express';
 import { DiscountService } from './discount.service';
 import { ServiceService } from '../service/service.service';
 import { successResponse, errorResponse } from '../../common/dto';
@@ -14,9 +14,10 @@ export class DiscountController {
     this.serviceService = new ServiceService();
   }
 
-  getDiscount = async (req: Request, res: Response) => {
+  getDiscount = async (req: Request, res: Response, next: NextFunction) => {
     try {
       const serviceId = parseIdParam(req.params.service_id, 'service_id');
+      await this.serviceService.findById(serviceId, true);
       const discount = await this.discountService.findByServiceId(serviceId);
       
       if (!discount) {
@@ -32,11 +33,14 @@ export class DiscountController {
         is_active: this.discountService.isActive(discount),
       }));
     } catch (error: any) {
-      res.status(400).json(errorResponse(400, error.message));
+      if (error.message === 'Service not found') {
+        return res.status(404).json(errorResponse(404, error.message));
+      }
+      next(error);
     }
   };
 
-  createDiscount = async (req: AuthRequest, res: Response) => {
+  createDiscount = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const serviceId = parseIdParam(req.params.service_id, 'service_id');
       const userId = req.user?.userId!;
@@ -61,12 +65,12 @@ export class DiscountController {
       } else if (error.message === 'Service not found') {
         res.status(404).json(errorResponse(404, error.message));
       } else {
-        res.status(400).json(errorResponse(400, error.message));
+        next(error);
       }
     }
   };
 
-  updateDiscount = async (req: AuthRequest, res: Response) => {
+  updateDiscount = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const serviceId = parseIdParam(req.params.service_id, 'service_id');
       const userId = req.user?.userId!;
@@ -86,15 +90,15 @@ export class DiscountController {
         is_active: this.discountService.isActive(discount),
       }));
     } catch (error: any) {
-      if (error.message === 'Discount not found') {
+      if (error.message === 'Discount not found' || error.message === 'Service not found') {
         res.status(404).json(errorResponse(404, error.message));
       } else {
-        res.status(400).json(errorResponse(400, error.message));
+        next(error);
       }
     }
   };
 
-  deleteDiscount = async (req: AuthRequest, res: Response) => {
+  deleteDiscount = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const serviceId = parseIdParam(req.params.service_id, 'service_id');
       const userId = req.user?.userId!;
@@ -107,10 +111,10 @@ export class DiscountController {
       await this.discountService.delete(serviceId);
       res.status(204).send();
     } catch (error: any) {
-      if (error.message === 'Discount not found') {
+      if (error.message === 'Discount not found' || error.message === 'Service not found') {
         res.status(404).json(errorResponse(404, error.message));
       } else {
-        res.status(400).json(errorResponse(400, error.message));
+        next(error);
       }
     }
   };

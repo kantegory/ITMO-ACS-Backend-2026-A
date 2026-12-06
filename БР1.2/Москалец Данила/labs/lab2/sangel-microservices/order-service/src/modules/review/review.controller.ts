@@ -1,130 +1,80 @@
-import { Request, Response } from 'express';
+import { Request, Response, NextFunction } from 'express';
 import { ReviewService } from './review.service';
+import { Review } from '../../entities/review.entity';
 import { successResponse, errorResponse } from '../../common/dto';
 import { AuthRequest } from '../../middleware/auth.middleware';
-import { getPaginationParams, buildPaginatedResponse } from '../../common/pagination';
+import { buildPaginatedResponse } from '../../common/pagination';
 import { ReviewListQuerySchema } from './review.dto';
 import { parseIdParam } from '../../utils/parse-id-param';
-import axios from 'axios';
-import { settings } from '../../config/settings';
+import { getCompanyInfo, getServiceInfo, getUserInfo } from '../../utils/services-client';
 
 export class ReviewController {
-  private reviewService: ReviewService;
+  private reviewService = new ReviewService();
 
-  constructor() {
-    this.reviewService = new ReviewService();
-  }
-
-  getMyReviews = async (req: AuthRequest, res: Response) => {
+  getMyReviews = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
-      const userId = req.user?.userId!;
-      const validated = ReviewListQuerySchema.parse({ query: req.query });
-      
-      const [reviews, total] = await this.reviewService.findUserReviews(
-        userId,
-        validated.query
-      );
-      
-      const enriched = await this.enrichReviews(reviews);
-      res.status(200).json(successResponse(
-        buildPaginatedResponse(enriched, total, {
-          page: validated.query.page,
-          page_size: validated.query.page_size,
-        })
-      ));
-    } catch (error: any) {
-      res.status(400).json(errorResponse(400, error.message));
+      const { query } = ReviewListQuerySchema.parse({ query: req.query });
+      const [reviews, total] = await this.reviewService.list(query, { user_id: req.user!.userId });
+      res.json(successResponse(buildPaginatedResponse(await this.enrichReviews(reviews), total, query)));
+    } catch (error) {
+      next(error);
     }
   };
 
-  getServiceReviews = async (req: Request, res: Response) => {
+  getServiceReviews = async (req: Request, res: Response, next: NextFunction) => {
     try {
       const serviceId = parseIdParam(req.params.service_id, 'service_id');
-      const validated = ReviewListQuerySchema.parse({ query: req.query });
-      
-      const [reviews, total, rating] = await this.reviewService.findServiceReviews(
-        serviceId,
-        validated.query
-      );
-      
-      const enriched = await this.enrichReviews(reviews);
-      
-      // Получаем информацию об услуге
-      let serviceInfo = null;
-      try {
-        const serviceResponse = await axios.get(`${settings.companyServiceUrl}/api/v1/services/${serviceId}`);
-        serviceInfo = serviceResponse.data.data;
-      } catch (error) {
-        // Если сервис не найден, продолжаем без информации
-      }
-      
-      res.status(200).json(successResponse({
-        avg_rating: rating.avg_rating,
-        total_reviews: rating.total_reviews,
-        data: buildPaginatedResponse(enriched, total, {
-          page: validated.query.page,
-          page_size: validated.query.page_size,
-        }).data,
-        pagination: buildPaginatedResponse(enriched, total, {
-          page: validated.query.page,
-          page_size: validated.query.page_size,
-        }).pagination,
-      }));
-    } catch (error: any) {
-      res.status(400).json(errorResponse(400, error.message));
+      const service = await getServiceInfo(serviceId);
+      if (!service?.is_published) return res.status(404).json(errorResponse(404, 'Service not found'));
+      const { query } = ReviewListQuerySchema.parse({ query: req.query });
+      const [[reviews, total], rating] = await Promise.all([
+        this.reviewService.list(query, { service_id: serviceId }),
+        this.reviewService.getRating('service_id', serviceId),
+      ]);
+      res.json(successResponse({ ...rating, ...buildPaginatedResponse(await this.enrichReviews(reviews), total, query) }));
+    } catch (error) {
+      next(error);
     }
   };
 
-  getCompanyReviews = async (req: Request, res: Response) => {
+  getCompanyReviews = async (req: Request, res: Response, next: NextFunction) => {
     try {
       const companyId = parseIdParam(req.params.company_id, 'company_id');
-      const validated = ReviewListQuerySchema.parse({ query: req.query });
-      const { page, page_size } = validated.query;
-      
-      const rating = await this.reviewService.getCompanyRating(companyId);
-      
-      res.status(200).json(successResponse({
-        avg_rating: rating.avg_rating,
-        total_reviews: rating.total_reviews,
-        data: [],
-        pagination: {
-          total: 0,
-          page,
-          page_size,
-          total_pages: 0,
-        },
-      }));
-    } catch (error: any) {
-      res.status(400).json(errorResponse(400, error.message));
+      if (!await getCompanyInfo(companyId)) return res.status(404).json(errorResponse(404, 'Company not found'));
+      const { query } = ReviewListQuerySchema.parse({ query: req.query });
+      const [[reviews, total], rating] = await Promise.all([
+        this.reviewService.list(query, { company_id: companyId }),
+        this.reviewService.getRating('company_id', companyId),
+      ]);
+      res.json(successResponse({ ...rating, ...buildPaginatedResponse(await this.enrichReviews(reviews), total, query) }));
+    } catch (error) {
+      next(error);
     }
   };
 
-  createReview = async (req: AuthRequest, res: Response) => {
+  createReview = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
-      const userId = req.user?.userId!;
       const serviceId = parseIdParam(req.params.service_id, 'service_id');
-      
-      const review = await this.reviewService.create(userId, serviceId, req.body);
-      const enriched = (await this.enrichReviews([review]))[0];
+      const review = await this.reviewService.create(req.user!.userId, serviceId, req.body);
+      const [enriched] = await this.enrichReviews([review]);
       res.status(201).json(successResponse(enriched));
     } catch (error: any) {
-      if (error.message === 'You can only review services you have an accepted request for') {
+      if (error.message === 'Service not found') {
+        res.status(404).json(errorResponse(404, error.message));
+      } else if (error.message === 'You can only review services you have an accepted request for') {
         res.status(403).json(errorResponse(403, error.message));
       } else if (error.message === 'You have already reviewed this service') {
         res.status(409).json(errorResponse(409, error.message));
       } else {
-        res.status(400).json(errorResponse(400, error.message));
+        next(error);
       }
     }
   };
 
-  deleteReview = async (req: AuthRequest, res: Response) => {
+  deleteReview = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const reviewId = parseIdParam(req.params.review_id, 'review_id');
-      const userId = req.user?.userId!;
-      const isAdmin = req.user?.role === 'ADMIN';
-      
-      await this.reviewService.delete(reviewId, userId, isAdmin);
+      await this.reviewService.delete(reviewId, req.user!.userId, req.user!.role === 'ADMIN');
       res.status(204).send();
     } catch (error: any) {
       if (error.message === 'Review not found') {
@@ -132,51 +82,28 @@ export class ReviewController {
       } else if (error.message === 'Forbidden') {
         res.status(403).json(errorResponse(403, error.message));
       } else {
-        res.status(400).json(errorResponse(400, error.message));
+        next(error);
       }
     }
   };
 
-  private async getServiceInfo(serviceId: number): Promise<any> {
-    try {
-      const response = await axios.get(`${settings.companyServiceUrl}/api/v1/services/${serviceId}`);
-      return response.data.data;
-    } catch (error) {
-      return null;
-    }
-  }
-
-  private async getUserInfo(userId: number): Promise<any> {
-    try {
-      const response = await axios.get(`${settings.userServiceUrl}/internal/users/${userId}`);
-      return response.data;
-    } catch (error) {
-      return null;
-    }
-  }
-
-  private async enrichReviews(reviews: any[]): Promise<any[]> {
-    const enriched = [];
-    for (const review of reviews) {
-      const service = await this.getServiceInfo(review.service_id);
-      const user = await this.getUserInfo(review.user_id);
-      
-      enriched.push({
+  private async enrichReviews(reviews: Review[]) {
+    return Promise.all(reviews.map(async (review) => {
+      const [service, user] = await Promise.all([
+        getServiceInfo(review.service_id).catch(() => null),
+        getUserInfo(review.user_id).catch(() => null),
+      ]);
+      return {
         id: review.id,
         service_id: review.service_id,
-        service_name: service?.name || '',
-        company_id: service?.company_id || 0,
-        company_title: service?.company_title || '',
-        user: user ? {
-          id: user.id,
-          first_name: user.first_name,
-          last_name: user.last_name,
-        } : { id: review.user_id, first_name: '', last_name: '' },
+        service_name: service?.name ?? '',
+        company_id: review.company_id ?? service?.company_id ?? null,
+        company_title: service?.company_title ?? '',
+        user: user ?? { id: review.user_id, first_name: '', last_name: '' },
         rating: review.rating,
         comment: review.comment,
         created_at: review.created_at,
-      });
-    }
-    return enriched;
+      };
+    }));
   }
 }

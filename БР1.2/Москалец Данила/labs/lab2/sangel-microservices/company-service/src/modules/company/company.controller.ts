@@ -1,8 +1,9 @@
-import { Request, Response } from 'express';
+import { Request, Response, NextFunction } from 'express';
+import { CompanyListQuerySchema } from './company.dto';
 import { CompanyService } from './company.service';
 import { successResponse, errorResponse } from '../../common/dto';
 import { AuthRequest } from '../../middleware/auth.middleware';
-import { getPaginationParams, buildPaginatedResponse } from '../../common/pagination';
+import { buildPaginatedResponse } from '../../common/pagination';
 import { parseIdParam } from '../../utils/parse-id-param';
 
 export class CompanyController {
@@ -12,42 +13,17 @@ export class CompanyController {
     this.companyService = new CompanyService();
   }
 
-  list = async (req: Request, res: Response) => {
+  list = async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const { page, page_size } = getPaginationParams(
-        req.query.page as any,
-        req.query.page_size as any
-      );
-      
-      const search = req.query.search as string;
-      const sortBy = (req.query.sort_by as string) || 'created_at';
-      const sortOrder = (req.query.sort_order as 'asc' | 'desc') || 'desc';
-      
-      const [companies, total] = await this.companyService.findAll(
-        page, page_size, search, sortBy, sortOrder
-      );
-      
-      const enrichedCompanies = companies.map(c => ({
-        id: c.id,
-        title: c.title,
-        description: c.description,
-        logo_url: c.logo_url,
-        website: c.website,
-        avg_rating: null,
-        total_reviews: 0,
-        total_services: 0,
-        created_at: c.created_at,
-      }));
-      
-      res.status(200).json(successResponse(
-        buildPaginatedResponse(enrichedCompanies, total, { page, page_size })
-      ));
+      const { query } = CompanyListQuerySchema.parse({ query: req.query });
+      const [companies, total] = await this.companyService.findAll(query);
+      res.json(successResponse(buildPaginatedResponse(companies, total, query)));
     } catch (error: any) {
-      res.status(400).json(errorResponse(400, error.message));
+      next(error);
     }
   };
 
-  get = async (req: Request, res: Response) => {
+  get = async (req: Request, res: Response, next: NextFunction) => {
     try {
       const id = parseIdParam(req.params.id, 'id');
       const company = await this.companyService.getCompanyResponse(id);
@@ -56,35 +32,35 @@ export class CompanyController {
       if (error.message === 'Company not found') {
         res.status(404).json(errorResponse(404, error.message));
       } else {
-        res.status(400).json(errorResponse(400, error.message));
+        next(error);
       }
     }
   };
 
-  create = async (req: AuthRequest, res: Response) => {
+  create = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user?.userId!;
       const company = await this.companyService.create(userId, req.body);
       
-      const response = await this.companyService.getCompanyResponse(company.id);
+      const response = await this.companyService.getCompanyResponse(company.id, true);
       res.status(201).json(successResponse(response));
     } catch (error: any) {
       if (error.message === 'User already owns a company') {
         res.status(403).json(errorResponse(403, error.message));
       } else {
-        res.status(400).json(errorResponse(400, error.message));
+        next(error);
       }
     }
   };
 
-  update = async (req: AuthRequest, res: Response) => {
+  update = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const id = parseIdParam(req.params.id, 'id');
       const userId = req.user?.userId!;
       const isAdmin = req.user?.role === 'ADMIN';
       
       const company = await this.companyService.update(id, userId, req.body, isAdmin);
-      const response = await this.companyService.getCompanyResponse(company.id);
+      const response = await this.companyService.getCompanyResponse(company.id, true);
       res.status(200).json(successResponse(response));
     } catch (error: any) {
       if (error.message === 'Company not found') {
@@ -92,12 +68,12 @@ export class CompanyController {
       } else if (error.message === 'Forbidden') {
         res.status(403).json(errorResponse(403, error.message));
       } else {
-        res.status(400).json(errorResponse(400, error.message));
+        next(error);
       }
     }
   };
 
-  delete = async (req: AuthRequest, res: Response) => {
+  delete = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const id = parseIdParam(req.params.id, 'id');
       const userId = req.user?.userId!;
@@ -111,12 +87,12 @@ export class CompanyController {
       } else if (error.message === 'Forbidden') {
         res.status(403).json(errorResponse(403, error.message));
       } else {
-        res.status(400).json(errorResponse(400, error.message));
+        next(error);
       }
     }
   };
 
-  getMyCompany = async (req: AuthRequest, res: Response) => {
+  getMyCompany = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user?.userId!;
       const company = await this.companyService.findByUserId(userId);
@@ -128,7 +104,7 @@ export class CompanyController {
       const response = await this.companyService.getCompanyResponse(company.id);
       res.status(200).json(successResponse(response));
     } catch (error: any) {
-      res.status(400).json(errorResponse(400, error.message));
+      next(error);
     }
   };
 }

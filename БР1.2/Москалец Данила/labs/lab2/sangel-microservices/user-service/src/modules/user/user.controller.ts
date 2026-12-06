@@ -1,4 +1,4 @@
-import { Response } from 'express';
+import { Response, NextFunction } from 'express';
 import { UserService } from './user.service';
 import { successResponse, errorResponse } from '../../common/dto';
 import { AuthRequest } from '../../middleware/auth.middleware';
@@ -10,7 +10,7 @@ export class UserController {
     this.userService = new UserService();
   }
 
-  getProfile = async (req: AuthRequest, res: Response) => {
+  getProfile = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user?.userId;
       if (!userId) {
@@ -19,19 +19,19 @@ export class UserController {
 
       const user = await this.userService.getUserById(userId);
       
-      const { password, ...userWithoutPassword } = user;
+      const { password, token_version, ...userWithoutPassword } = user;
       
       res.status(200).json(successResponse(userWithoutPassword));
     } catch (error: any) {
       if (error.message === 'User not found') {
         res.status(404).json(errorResponse(404, error.message));
       } else {
-        res.status(400).json(errorResponse(400, error.message));
+        next(error);
       }
     }
   };
 
-  updateProfile = async (req: AuthRequest, res: Response) => {
+  updateProfile = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user?.userId;
       if (!userId) {
@@ -40,19 +40,19 @@ export class UserController {
 
       const user = await this.userService.updateProfile(userId, req.body);
       
-      const { password, ...userWithoutPassword } = user;
+      const { password, token_version, ...userWithoutPassword } = user;
       
       res.status(200).json(successResponse(userWithoutPassword));
     } catch (error: any) {
       if (error.message === 'User not found') {
         res.status(404).json(errorResponse(404, error.message));
       } else {
-        res.status(400).json(errorResponse(400, error.message));
+        next(error);
       }
     }
   };
 
-  changePassword = async (req: AuthRequest, res: Response) => {
+  changePassword = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user?.userId;
       if (!userId) {
@@ -65,9 +65,9 @@ export class UserController {
       if (error.message === 'User not found') {
         res.status(404).json(errorResponse(404, error.message));
       } else if (error.message === 'Current password is incorrect') {
-        res.status(400).json(errorResponse(400, error.message));
+        return res.status(400).json(errorResponse(400, error.message));
       } else {
-        res.status(400).json(errorResponse(400, error.message));
+        next(error);
       }
     }
   };

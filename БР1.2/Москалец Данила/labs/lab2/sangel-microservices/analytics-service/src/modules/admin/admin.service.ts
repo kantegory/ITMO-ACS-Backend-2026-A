@@ -1,195 +1,108 @@
 import axios from 'axios';
 import { settings } from '../../config/settings';
-import { ActivityReportQuery, CompanyReportQuery, UserListQuery } from './admin.dto';
+import {
+  ActivityReportQuery, ActivityReportResponse, CompanyReportQuery, CompanyReportResponse,
+  CompanyListQuery, RequestListQuery, UserListQuery,
+} from './admin.dto';
+
+const http = axios.create({ timeout: 8000 });
+
+function reportPeriod(query: ActivityReportQuery) {
+  const end = query.to ? new Date(query.to) : new Date();
+  const start = new Date(end);
+  if (query.period === 'month') {
+    const day = start.getUTCDate();
+    start.setUTCDate(1);
+    start.setUTCMonth(start.getUTCMonth() - 1);
+    const lastDay = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0)).getUTCDate();
+    start.setUTCDate(Math.min(day, lastDay));
+  } else {
+    start.setUTCDate(start.getUTCDate() - (query.period === 'day' ? 1 : 7));
+  }
+
+  return { from: query.from ?? start.toISOString().slice(0, 10), to: end.toISOString().slice(0, 10) };
+}
+
+async function getData<T>(url: string, params?: object, authorization?: string): Promise<T> {
+  const { data } = await http.get<T>(url, { params, headers: { authorization } });
+  return data;
+}
+
+async function getName(resource: 'companies' | 'services', id: number): Promise<string> {
+  try {
+    const data = await getData<{ title?: string; name?: string }>(
+      `${settings.companyServiceUrl}/internal/${resource}/${id}`,
+    );
+    return data.title ?? data.name ?? '';
+  } catch (error) {
+    if (axios.isAxiosError(error) && error.response?.status === 404) return '';
+    throw error;
+  }
+}
 
 export class AdminService {
-  private userServiceUrl: string;
-  private companyServiceUrl: string;
-  private orderServiceUrl: string;
-
-  constructor() {
-    this.userServiceUrl = settings.userServiceUrl;
-    this.companyServiceUrl = settings.companyServiceUrl;
-    this.orderServiceUrl = settings.orderServiceUrl;
+  async findAllUsers(query: UserListQuery, authorization: string) {
+    const response = await getData<{ data: unknown }>(`${settings.userServiceUrl}/internal/admin/users`, query, authorization);
+    return response.data;
   }
 
-  async findAllUsers(query: UserListQuery): Promise<[any[], number]> {
-    try {
-      const response = await axios.get(`${this.userServiceUrl}/api/v1/admin/users`, {
-        params: query
-      });
-      const data = response.data.data;
-      return [data.data || [], data.pagination?.total || 0];
-    } catch (error: any) {
-      console.error('Error fetching users:', error.message);
-      return [[], 0];
-    }
+  async findUserById(id: number, authorization: string) {
+    const response = await getData<{ data: unknown }>(`${settings.userServiceUrl}/internal/admin/users/${id}`, undefined, authorization);
+    return response.data;
   }
 
-  async findUserById(id: number): Promise<any> {
-    try {
-      const response = await axios.get(`${this.userServiceUrl}/api/v1/admin/users/${id}`);
-      return response.data.data;
-    } catch (error: any) {
-      throw new Error('User not found');
-    }
+  async deleteUser(id: number, authorization: string): Promise<void> {
+    await http.delete(`${settings.userServiceUrl}/internal/admin/users/${id}`, { headers: { authorization } });
   }
 
-  async deleteUser(id: number): Promise<void> {
-    try {
-      await axios.delete(`${this.userServiceUrl}/api/v1/admin/users/${id}`);
-    } catch (error: any) {
-      throw new Error('Failed to delete user');
-    }
+  async findAllCompanies(query: CompanyListQuery) {
+    const response = await getData<{ data: unknown }>(`${settings.companyServiceUrl}/api/v1/companies`, query);
+    return response.data;
   }
 
-  async findAllCompanies(
-    page: number,
-    pageSize: number,
-    search?: string,
-    sortBy?: string,
-    sortOrder?: string
-  ): Promise<[any[], number]> {
-    try {
-      const response = await axios.get(`${this.companyServiceUrl}/api/v1/companies`, {
-        params: { page, page_size: pageSize, search, sort_by: sortBy, sort_order: sortOrder }
-      });
-      const data = response.data.data;
-      return [data.data || [], data.pagination?.total || 0];
-    } catch (error: any) {
-      console.error('Error fetching companies:', error.message);
-      return [[], 0];
-    }
+  async findAllRequests(query: RequestListQuery, authorization: string) {
+    return getData<unknown>(`${settings.orderServiceUrl}/internal/admin/requests`, query, authorization);
   }
 
-  async findAllRequests(
-    page: number,
-    pageSize: number,
-    status?: string,
-    companyId?: number
-  ): Promise<[any[], number]> {
-    try {
-      const params: any = { page, page_size: pageSize };
-      if (status) params.status = status;
-      if (companyId) params.company_id = companyId;
-      
-      const response = await axios.get(`${this.orderServiceUrl}/api/v1/admin/requests`, { params });
-      const data = response.data.data;
-      return [data.data || [], data.pagination?.total || 0];
-    } catch (error: any) {
-      console.error('Error fetching requests:', error.message);
-      return [[], 0];
+  async getActivityReport(query: ActivityReportQuery, authorization: string): Promise<ActivityReportResponse> {
+    const period = reportPeriod(query);
+    if (period.from > period.to) {
+      throw Object.assign(new Error('from must be on or before to'), { statusCode: 400 });
     }
+    const [users, companies, orders] = await Promise.all([
+      getData<{ total: number; dynamics: ActivityReportResponse['new_users_dynamics'] }>(
+        `${settings.userServiceUrl}/internal/admin/stats`, { ...period, period: query.period }, authorization,
+      ),
+      getData<{ companies: number; services: number }>(`${settings.companyServiceUrl}/internal/stats`),
+      getData<{
+        requests: number;
+        reviews: number;
+        requests_by_status: ActivityReportResponse['requests_by_status'];
+        top_companies: Array<Omit<ActivityReportResponse['top_companies'][number], 'title'>>;
+      }>(`${settings.orderServiceUrl}/internal/admin/stats`, period, authorization),
+    ]);
+
+    const topCompanies = await Promise.all(orders.top_companies.map(async (company) => ({
+      ...company, title: await getName('companies', company.id),
+    })));
+
+    return {
+      period,
+      totals: { users: users.total, ...companies, requests: orders.requests, reviews: orders.reviews },
+      requests_by_status: orders.requests_by_status,
+      top_companies: topCompanies,
+      new_users_dynamics: users.dynamics,
+    };
   }
 
-  async getActivityReport(query: ActivityReportQuery): Promise<any> {
-    const { period, from, to } = query;
-    
-    try {
-      // Параллельно собираем данные из всех сервисов
-      const [usersResponse, companiesResponse, servicesResponse, requestsResponse, reviewsResponse] = await Promise.all([
-        axios.get(`${this.userServiceUrl}/api/v1/admin/users/stats`).catch(() => ({ data: { total: 0 } })),
-        axios.get(`${this.companyServiceUrl}/api/v1/companies/stats`).catch(() => ({ data: { total: 0 } })),
-        axios.get(`${this.companyServiceUrl}/api/v1/services/stats`).catch(() => ({ data: { total: 0 } })),
-        axios.get(`${this.orderServiceUrl}/api/v1/requests/stats`, { params: { period, from, to } }).catch(() => ({ data: { total: 0, by_status: {} } })),
-        axios.get(`${this.orderServiceUrl}/api/v1/reviews/stats`).catch(() => ({ data: { total: 0 } }))
-      ]);
-      
-      // Статистика по статусам заявок
-      const requestsByStatus = {
-        pending: requestsResponse.data.by_status?.PENDING || 0,
-        accepted: requestsResponse.data.by_status?.ACCEPTED || 0,
-        rejected: requestsResponse.data.by_status?.REJECTED || 0,
-        cancelled: requestsResponse.data.by_status?.CANCELLED || 0,
-      };
-      
-      // Топ компаний
-      let topCompanies: any[] = [];
-      try {
-        const topResponse = await axios.get(`${this.orderServiceUrl}/api/v1/admin/top-companies`, { params: { limit: 10 } });
-        topCompanies = topResponse.data.data || [];
-      } catch (error) {
-        console.error('Error fetching top companies:', error);
-      }
-      
-      // Динамика новых пользователей
-      let newUsersDynamics: any[] = [];
-      try {
-        const dynamicsResponse = await axios.get(`${this.userServiceUrl}/api/v1/admin/users/dynamics`, { params: { period, from, to } });
-        newUsersDynamics = dynamicsResponse.data.data || [];
-      } catch (error) {
-        console.error('Error fetching user dynamics:', error);
-      }
-      
-      // Определяем даты отчета
-      let startDate: Date;
-      let endDate: Date = new Date();
-      
-      if (from && to) {
-        startDate = new Date(from);
-        endDate = new Date(to);
-      } else {
-        startDate = new Date();
-        switch (period) {
-          case 'day':
-            startDate.setDate(startDate.getDate() - 1);
-            break;
-          case 'week':
-            startDate.setDate(startDate.getDate() - 7);
-            break;
-          case 'month':
-          default:
-            startDate.setMonth(startDate.getMonth() - 1);
-            break;
-        }
-      }
-      
-      return {
-        period: {
-          from: startDate.toISOString().split('T')[0],
-          to: endDate.toISOString().split('T')[0],
-        },
-        totals: {
-          users: usersResponse.data.total || 0,
-          companies: companiesResponse.data.total || 0,
-          services: servicesResponse.data.total || 0,
-          requests: requestsResponse.data.total || 0,
-          reviews: reviewsResponse.data.total || 0,
-        },
-        requests_by_status: requestsByStatus,
-        top_companies: topCompanies,
-        new_users_dynamics: newUsersDynamics,
-      };
-    } catch (error: any) {
-      console.error('Error generating activity report:', error.message);
-      throw new Error('Failed to generate activity report');
-    }
-  }
-
-  async getCompanyReport(companyId: number, query: CompanyReportQuery): Promise<any> {
-    const { from, to } = query;
-    
-    try {
-      // Получаем информацию о компании
-      const companyResponse = await axios.get(`${this.companyServiceUrl}/api/v1/companies/${companyId}`);
-      const company = companyResponse.data.data;
-      
-      if (!company) {
-        throw new Error('Company not found');
-      }
-      
-      // Получаем отчет по компании из Order Service
-      const reportResponse = await axios.get(`${this.orderServiceUrl}/api/v1/companies/${companyId}/report`, {
-        params: { from, to }
-      });
-      
-      return reportResponse.data.data;
-    } catch (error: any) {
-      if (error.response?.status === 404) {
-        throw new Error('Company not found');
-      }
-      console.error('Error generating company report:', error.message);
-      throw new Error('Failed to generate company report');
-    }
+  async getCompanyReport(id: number, query: CompanyReportQuery, authorization: string): Promise<CompanyReportResponse> {
+    await getData(`${settings.companyServiceUrl}/internal/companies/${id}`);
+    const report = await getData<CompanyReportResponse>(
+      `${settings.orderServiceUrl}/internal/admin/companies/${id}/report`, query, authorization,
+    );
+    const topServices = await Promise.all(report.top_services.map(async (service) => ({
+      ...service, name: await getName('services', service.service_id),
+    })));
+    return { ...report, top_services: topServices };
   }
 }

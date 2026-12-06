@@ -1,4 +1,4 @@
-import { Entity, Column, ManyToOne, JoinColumn } from 'typeorm';
+import { Entity, Column, Index } from 'typeorm';
 import { BaseEntity } from '../common/base.entity';
 
 export enum RequestStatus {
@@ -12,6 +12,10 @@ export enum RequestStatus {
 export class Request extends BaseEntity {
   @Column({ name: 'service_id' })
   service_id: number;
+
+  @Index()
+  @Column({ type: 'integer', nullable: true })
+  company_id: number | null;
 
   @Column({ name: 'user_id' })
   user_id: number;

@@ -1,176 +1,141 @@
-import { Repository, ILike } from 'typeorm';
 import { Company } from '../../entities/company.entity';
 import { Service } from '../../entities/service.entity';
 import { AppDataSource } from '../../config/database';
-import { CreateCompanyDto, UpdateCompanyDto, CompanyResponse, CompanyDetailResponse } from './company.dto';
-import { publishCompanyCreated } from '../../events/company.publisher';
-
+import { CompanyListQuery, CreateCompanyDto, UpdateCompanyDto, CompanyResponse, CompanyDetailResponse } from './company.dto';
+import { queueCompanyCreated } from '../../events/company.publisher';
+import { DiscountService } from '../discount/discount.service';
+import { emptyRating, getOwner, getRatings, Rating } from '../../utils/services-client';
 
 export class CompanyService {
-  private companyRepository: Repository<Company>;
-  private serviceRepository: Repository<Service>;
+  private companyRepository = AppDataSource.getRepository(Company);
+  private serviceRepository = AppDataSource.getRepository(Service);
+  private discountService = new DiscountService();
 
-  constructor() {
-    this.companyRepository = AppDataSource.getRepository(Company);
-    this.serviceRepository = AppDataSource.getRepository(Service);
-  }
-
-  private async getTotalServices(companyId: number): Promise<number> {
-    return this.serviceRepository.count({
-      where: { company_id: companyId, is_published: true },
-    });
-  }
-
-  private async getServicesPreview(companyId: number): Promise<any[]> {
-    const services = await this.serviceRepository.find({
-      where: { company_id: companyId, is_published: true },
-      relations: ['discount', 'service_categories', 'service_categories.category'],
-      take: 5,
-      order: { created_at: 'DESC' },
-    });
-
-    return services.map(service => {
-      const discount = service.discount;
-      const isDiscountActive = discount 
-        ? new Date() >= discount.start_at && new Date() <= discount.end_at
-        : false;
-      
-      const finalPrice = isDiscountActive && discount
-        ? Number(service.base_price) * (100 - discount.percentage) / 100 
-        : Number(service.base_price);
-
-      return {
-        id: service.id,
-        name: service.name,
-        price: Number(service.base_price),
-        final_price: finalPrice,
-        discount_percentage: isDiscountActive && discount ? discount.percentage : null,
-        is_published: service.is_published,
-        categories: service.service_categories?.map(sc => ({
-          id: sc.category.id,
-          title: sc.category.title,
-        })) || [],
-        avg_rating: null,
-        total_reviews: 0,
-      };
-    });
-  }
-
-  private async enrichCompanyResponse(company: Company): Promise<CompanyResponse> {
-    const totalServices = await this.getTotalServices(company.id);
-
+  private toCompanyResponse(company: Company, totalServices: number, rating: Rating): CompanyResponse {
     return {
       id: company.id,
       title: company.title,
       description: company.description,
       logo_url: company.logo_url,
       website: company.website,
-      avg_rating: null,
-      total_reviews: 0,
+      ...rating,
       total_services: totalServices,
       created_at: company.created_at,
     };
   }
 
-  private async enrichCompanyDetailResponse(company: Company): Promise<CompanyDetailResponse> {
-    const base = await this.enrichCompanyResponse(company);
-    const servicesPreview = await this.getServicesPreview(company.id);
+  async findAll(query: CompanyListQuery): Promise<[CompanyResponse[], number]> {
+    const { page, page_size, search, sort_by, sort_order } = query;
+    const direction = sort_order === 'asc' ? 'ASC' : 'DESC';
+    const companies = this.companyRepository.createQueryBuilder('company');
+    if (search) companies.where('company.title ILIKE :search', { search: `%${search}%` });
 
-    return {
-      ...base,
-      owner: {
-        id: company.user_id,
-        first_name: '',
-        last_name: '',
-      },
-      services_preview: servicesPreview,
-    };
-  }
-
-  async findAll(
-    page: number, 
-    pageSize: number, 
-    search?: string, 
-    sortBy: string = 'created_at',
-    sortOrder: 'asc' | 'desc' = 'desc'
-  ): Promise<[Company[], number]> {
-    const where: any = {};
-    
-    if (search) {
-      where.title = ILike(`%${search}%`);
+    let ratings: Map<number, Rating> | undefined;
+    if (sort_by === 'rating') {
+      ratings = await getRatings('companies');
+      const values = Object.fromEntries([...ratings].map(([id, rating]) => [id, rating.avg_rating]));
+      companies.addSelect('(CAST(:ratings AS jsonb) ->> CAST(company.id AS text))::numeric', 'company_rating')
+        .setParameter('ratings', JSON.stringify(values))
+        .orderBy('company_rating', direction, 'NULLS LAST');
+    } else {
+      companies.orderBy(`company.${sort_by}`, direction);
     }
-    
-    const allowedSortFields = ['created_at', 'title'];
-    const orderBy = allowedSortFields.includes(sortBy) ? sortBy : 'created_at';
-    
-    const [companies, total] = await this.companyRepository.findAndCount({
-      where,
-      skip: (page - 1) * pageSize,
-      take: pageSize,
-      order: { [orderBy]: sortOrder },
-    });
-    
-    return [companies, total];
+
+    const [pageItems, total] = await companies.addOrderBy('company.id', direction)
+      .skip((page - 1) * page_size).take(page_size).getManyAndCount();
+    const ids = pageItems.map(({ id }) => id);
+    if (!ids.length) return [[], total];
+
+    const [pageRatings, counts] = await Promise.all([
+      ratings ?? getRatings('companies', ids),
+      this.serviceRepository.createQueryBuilder('service')
+        .select('service.company_id', 'id')
+        .addSelect('COUNT(*)', 'count')
+        .where('service.company_id = ANY(:ids)', { ids })
+        .andWhere('service.is_published')
+        .groupBy('service.company_id')
+        .getRawMany<{ id: number; count: string }>(),
+    ]);
+    const serviceCounts = new Map(counts.map(({ id, count }) => [id, Number(count)]));
+    return [pageItems.map((company) => this.toCompanyResponse(
+      company, serviceCounts.get(company.id) ?? 0, pageRatings.get(company.id) ?? emptyRating,
+    )), total];
   }
 
   async findById(id: number): Promise<Company> {
-    const company = await this.companyRepository.findOne({
-      where: { id },
-    });
-    if (!company) {
-      throw new Error('Company not found');
-    }
+    const company = await this.companyRepository.findOneBy({ id });
+    if (!company) throw new Error('Company not found');
     return company;
   }
 
   async findByUserId(userId: number): Promise<Company | null> {
-    return this.companyRepository.findOne({
-      where: { user_id: userId },
-    });
+    return this.companyRepository.findOne({ where: { user_id: userId }, order: { id: 'ASC' } });
   }
 
   async create(userId: number, dto: CreateCompanyDto): Promise<Company> {
-    const existing = await this.findByUserId(userId);
-    if (existing) {
-      throw new Error('User already owns a company');
-    }
-
-    const company = this.companyRepository.create({
-      ...dto,
-      user_id: userId,
+    return AppDataSource.transaction(async (manager) => {
+      await manager.query('SELECT pg_advisory_xact_lock($1::bigint)', [userId]);
+      if (await manager.existsBy(Company, { user_id: userId })) {
+        throw new Error('User already owns a company');
+      }
+      const company = await manager.save(Company, { ...dto, user_id: userId, owner_event_queued: true });
+      await queueCompanyCreated(manager, company);
+      return company;
     });
-    
-    return this.companyRepository.save(company);
-    await publishCompanyCreated(company);
   }
 
   async update(id: number, userId: number, dto: UpdateCompanyDto, isAdmin: boolean): Promise<Company> {
     const company = await this.findById(id);
-    
-    if (company.user_id !== userId && !isAdmin) {
-      throw new Error('Forbidden');
-    }
-    
-    if (dto.title !== undefined) company.title = dto.title;
-    if (dto.description !== undefined) company.description = dto.description;
-    if (dto.logo_url !== undefined) company.logo_url = dto.logo_url;
-    if (dto.website !== undefined) company.website = dto.website;
-    
-    return this.companyRepository.save(company);
+    if (company.user_id !== userId && !isAdmin) throw new Error('Forbidden');
+
+    if (Object.keys(dto).length) await this.companyRepository.update(id, dto);
+    return this.findById(id);
   }
 
   async delete(id: number, userId: number, isAdmin: boolean): Promise<void> {
     const company = await this.findById(id);
-    
-    if (company.user_id !== userId && !isAdmin) {
-      throw new Error('Forbidden');
-    }
-    
-    await this.companyRepository.remove(company);
+    if (company.user_id !== userId && !isAdmin) throw new Error('Forbidden');
+    await this.companyRepository.delete(id);
   }
 
-  async getCompanyResponse(id: number): Promise<CompanyDetailResponse> {
+  async getCompanyResponse(id: number, afterWrite = false): Promise<CompanyDetailResponse> {
     const company = await this.findById(id);
-    return this.enrichCompanyDetailResponse(company);
+    const where = { company_id: id, is_published: true };
+    const [owner, services, total, ratings] = await Promise.all([
+      getOwner(company.user_id).catch((error) => {
+        if (!afterWrite) throw error;
+        return { id: company.user_id, first_name: '', last_name: '' };
+      }),
+      this.serviceRepository.find({
+        where,
+        relations: ['discount', 'service_categories', 'service_categories.category'],
+        take: 5,
+        order: { created_at: 'DESC', id: 'DESC' },
+      }),
+      this.serviceRepository.countBy(where),
+      getRatings('companies', [id]).catch((error) => {
+        if (!afterWrite) throw error;
+        return new Map<number, Rating>();
+      }),
+    ]);
+    const serviceRatings = await getRatings('services', services.map((service) => service.id)).catch((error) => {
+      if (!afterWrite) throw error;
+      return new Map<number, Rating>();
+    });
+    return {
+      ...this.toCompanyResponse(company, total, ratings.get(id) ?? emptyRating),
+      owner,
+      services_preview: services.map((service) => ({
+        id: service.id,
+        name: service.name,
+        price: Number(service.base_price),
+        final_price: this.discountService.calculateFinalPrice(service.base_price, service.discount),
+        discount_percentage: service.discount?.isActive() ? service.discount.percentage : null,
+        is_published: service.is_published,
+        categories: service.service_categories.filter(({ category }) => category.is_published)
+          .map(({ category }) => ({ id: category.id, title: category.title })),
+        ...(serviceRatings.get(service.id) ?? emptyRating),
+      })),
+    };
   }
 }

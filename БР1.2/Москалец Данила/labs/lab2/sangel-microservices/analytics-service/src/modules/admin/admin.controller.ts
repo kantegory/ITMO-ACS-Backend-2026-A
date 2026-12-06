@@ -1,128 +1,77 @@
-import { Response } from 'express';
+import { Response, NextFunction } from 'express';
 import { AdminService } from './admin.service';
-import { successResponse, errorResponse } from '../../common/dto';
+import { successResponse } from '../../common/dto';
 import { AuthRequest } from '../../middleware/auth.middleware';
-import { getPaginationParams, buildPaginatedResponse } from '../../common/pagination';
-import { ActivityReportQuerySchema, CompanyReportQuerySchema, UserListQuerySchema } from './admin.dto';
+import {
+  ActivityReportQuerySchema, CompanyListQuerySchema, CompanyReportQuerySchema, RequestListQuerySchema, UserListQuerySchema,
+} from './admin.dto';
 import { parseIdParam } from '../../utils/parse-id-param';
 
 export class AdminController {
-  private adminService: AdminService;
+  private adminService = new AdminService();
 
-  constructor() {
-    this.adminService = new AdminService();
-  }
-
-  listUsers = async (req: AuthRequest, res: Response) => {
+  listUsers = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
-      const validated = UserListQuerySchema.parse({ query: req.query });
-      const [users, total] = await this.adminService.findAllUsers(validated.query);
-      
-      res.status(200).json(successResponse(
-        buildPaginatedResponse(users, total, {
-          page: validated.query.page,
-          page_size: validated.query.page_size,
-        })
-      ));
-    } catch (error: any) {
-      res.status(400).json(errorResponse(400, error.message));
+      const query = UserListQuerySchema.parse(req.query);
+      res.json(successResponse(await this.adminService.findAllUsers(query, req.headers.authorization!)));
+    } catch (error) {
+      next(error);
     }
   };
 
-  getUser = async (req: AuthRequest, res: Response) => {
+  getUser = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = parseIdParam(req.params.user_id, 'user_id');
-      const user = await this.adminService.findUserById(userId);
-      res.status(200).json(successResponse(user));
-    } catch (error: any) {
-      if (error.message === 'User not found') {
-        res.status(404).json(errorResponse(404, error.message));
-      } else {
-        res.status(400).json(errorResponse(400, error.message));
-      }
+      res.json(successResponse(await this.adminService.findUserById(userId, req.headers.authorization!)));
+    } catch (error) {
+      next(error);
     }
   };
 
-  deleteUser = async (req: AuthRequest, res: Response) => {
+  deleteUser = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = parseIdParam(req.params.user_id, 'user_id');
-      await this.adminService.deleteUser(userId);
+      await this.adminService.deleteUser(userId, req.headers.authorization!);
       res.status(204).send();
-    } catch (error: any) {
-      if (error.message === 'User not found') {
-        res.status(404).json(errorResponse(404, error.message));
-      } else {
-        res.status(400).json(errorResponse(400, error.message));
-      }
+    } catch (error) {
+      next(error);
     }
   };
 
-  listCompanies = async (req: AuthRequest, res: Response) => {
+  listCompanies = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
-      const { page, page_size } = getPaginationParams(
-        req.query.page as any,
-        req.query.page_size as any
-      );
-      const search = req.query.search as string;
-      const sortBy = (req.query.sort_by as string) || 'created_at';
-      const sortOrder = (req.query.sort_order as 'asc' | 'desc') || 'desc';
-      
-      const [companies, total] = await this.adminService.findAllCompanies(
-        page, page_size, search, sortBy, sortOrder
-      );
-      
-      res.status(200).json(successResponse(
-        buildPaginatedResponse(companies, total, { page, page_size })
-      ));
-    } catch (error: any) {
-      res.status(400).json(errorResponse(400, error.message));
+      const query = CompanyListQuerySchema.parse(req.query);
+      res.json(successResponse(await this.adminService.findAllCompanies(query)));
+    } catch (error) {
+      next(error);
     }
   };
 
-  listRequests = async (req: AuthRequest, res: Response) => {
+  listRequests = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
-      const { page, page_size } = getPaginationParams(
-        req.query.page as any,
-        req.query.page_size as any
-      );
-      const status = req.query.status as string;
-      const companyId = req.query.company_id as any;
-      const parsedCompanyId = companyId !== undefined ? Number(companyId) : undefined;
-      
-      const [requests, total] = await this.adminService.findAllRequests(
-        page, page_size, status, parsedCompanyId
-      );
-      
-      res.status(200).json(successResponse(
-        buildPaginatedResponse(requests, total, { page, page_size })
-      ));
-    } catch (error: any) {
-      res.status(400).json(errorResponse(400, error.message));
+      const query = RequestListQuerySchema.parse(req.query);
+      res.json(successResponse(await this.adminService.findAllRequests(query, req.headers.authorization!)));
+    } catch (error) {
+      next(error);
     }
   };
 
-  getActivityReport = async (req: AuthRequest, res: Response) => {
+  getActivityReport = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
-      const validated = ActivityReportQuerySchema.parse({ query: req.query });
-      const report = await this.adminService.getActivityReport(validated.query);
-      res.status(200).json(successResponse(report));
-    } catch (error: any) {
-      res.status(400).json(errorResponse(400, error.message));
+      const query = ActivityReportQuerySchema.parse(req.query);
+      res.json(successResponse(await this.adminService.getActivityReport(query, req.headers.authorization!)));
+    } catch (error) {
+      next(error);
     }
   };
 
-  getCompanyReport = async (req: AuthRequest, res: Response) => {
+  getCompanyReport = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const companyId = parseIdParam(req.params.company_id, 'company_id');
-      const validated = CompanyReportQuerySchema.parse({ query: req.query });
-      const report = await this.adminService.getCompanyReport(companyId, validated.query);
-      res.status(200).json(successResponse(report));
-    } catch (error: any) {
-      if (error.message === 'Company not found') {
-        res.status(404).json(errorResponse(404, error.message));
-      } else {
-        res.status(400).json(errorResponse(400, error.message));
-      }
+      const query = CompanyReportQuerySchema.parse(req.query);
+      res.json(successResponse(await this.adminService.getCompanyReport(companyId, query, req.headers.authorization!)));
+    } catch (error) {
+      next(error);
     }
   };
 }

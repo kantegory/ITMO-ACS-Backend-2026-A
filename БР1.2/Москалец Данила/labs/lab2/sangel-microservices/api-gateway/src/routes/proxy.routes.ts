@@ -1,78 +1,38 @@
 import { Router } from 'express';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 import { settings } from '../config/settings';
-import { authMiddleware } from '../middleware/auth.middleware';
 import { rateLimiter } from '../middleware/rate-limit.middleware';
 
 const router = Router();
 
-// Применяем rate limit ко всем запросам
+function proxy(path: RegExp, target: string, rewrite?: (pathname: string) => string) {
+  return createProxyMiddleware({
+    pathFilter: (pathname) => path.test(pathname),
+    target,
+    changeOrigin: true,
+    proxyTimeout: 15000,
+    pathRewrite: rewrite,
+    on: {
+      error(error, _req, res) {
+        console.error('Upstream request failed:', error.message);
+        if (!('writeHead' in res) || res.headersSent) {
+          res.end();
+          return;
+        }
+        res.writeHead(502, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { code: 502, message: 'Upstream service unavailable' } }));
+      },
+    },
+  });
+}
+
 router.use(rateLimiter);
-
-// Публичные маршруты (без аутентификации)
-router.use('/api/v1/auth', createProxyMiddleware({
-  target: settings.services.user,
-  changeOrigin: true,
-  pathRewrite: { '^/api/v1/auth': '/api/v1/auth' },
-}));
-
-// Защищенные маршруты (с аутентификацией)
-router.use(authMiddleware);
-
-// User Service
-router.use('/api/v1/users', createProxyMiddleware({
-  target: settings.services.user,
-  changeOrigin: true,
-  pathRewrite: { '^/api/v1/users': '/api/v1' },
-}));
-
-router.use('/api/v1/profile', createProxyMiddleware({
-  target: settings.services.user,
-  changeOrigin: true,
-  pathRewrite: { '^/api/v1/profile': '/api/v1/profile' },
-}));
-
-// Company Service
-router.use('/api/v1/companies', createProxyMiddleware({
-  target: settings.services.company,
-  changeOrigin: true,
-}));
-
-router.use('/api/v1/services', createProxyMiddleware({
-  target: settings.services.company,
-  changeOrigin: true,
-}));
-
-router.use('/api/v1/categories', createProxyMiddleware({
-  target: settings.services.company,
-  changeOrigin: true,
-}));
-
-// Order Service
-router.use('/api/v1/requests', createProxyMiddleware({
-  target: settings.services.order,
-  changeOrigin: true,
-}));
-
-router.use('/api/v1/reviews', createProxyMiddleware({
-  target: settings.services.order,
-  changeOrigin: true,
-}));
-
-router.use('/api/v1/favorites', createProxyMiddleware({
-  target: settings.services.order,
-  changeOrigin: true,
-}));
-
-router.use('/api/v1/me', createProxyMiddleware({
-  target: settings.services.order,
-  changeOrigin: true,
-}));
-
-// Analytics Service (только ADMIN)
-router.use('/api/v1/admin', createProxyMiddleware({
-  target: settings.services.analytics,
-  changeOrigin: true,
-}));
+router.use(proxy(/^\/api\/v1\/users\/profile(?:\/|$)/i, settings.services.user,
+  (pathname) => pathname.replace(/^\/api\/v1\/users/i, '/api/v1'),
+));
+router.use(proxy(/^\/api\/v1\/(?:auth|profile)(?:\/|$)/i, settings.services.user));
+router.use(proxy(/^\/api\/v1\/(?:services\/[^/]+\/(?:requests|reviews)|companies\/[^/]+\/(?:requests|reviews)|requests|reviews|favorites|me\/(?:requests|reviews|favorites))(?:\/|$)/i, settings.services.order));
+router.use(proxy(/^\/api\/v1\/(?:companies|services|categories|me\/company)(?:\/|$)/i, settings.services.company));
+router.use(proxy(/^\/api\/v1\/admin(?:\/|$)/i, settings.services.analytics));
 
 export default router;

@@ -2,7 +2,8 @@ import 'reflect-metadata';
 import { app } from './app';
 import { AppDataSource } from './config/database';
 import { settings } from './config/settings';
-import { setupExchanges } from '../event-bus';
+import { startUserConsumer } from './consumers/company.consumer';
+import { setupExchanges, startOutbox } from 'event-bus';
 
 async function bootstrap() {
   try {
@@ -10,7 +11,9 @@ async function bootstrap() {
     console.log('User Service: Database connected');
 
     await setupExchanges();
-    console.log('Company Service: RabbitMQ exchanges configured');
+    await startOutbox(AppDataSource);
+    await startUserConsumer();
+    console.log('User Service: RabbitMQ connected');
 
     app.listen(settings.port, () => {
       console.log(`User Service running on http://localhost:${settings.port}`);

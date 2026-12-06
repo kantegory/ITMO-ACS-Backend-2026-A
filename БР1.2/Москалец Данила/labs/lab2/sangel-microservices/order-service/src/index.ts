@@ -1,15 +1,18 @@
 import 'reflect-metadata';
 import { app } from './app';
+import { backfillCompanyIds } from './config/backfill-company-ids';
 import { AppDataSource } from './config/database';
 import { settings } from './config/settings';
-import { setupExchanges } from '../event-bus';
+import { setupExchanges, startOutbox } from 'event-bus';
 
 async function bootstrap() {
   try {
     await AppDataSource.initialize();
+    await backfillCompanyIds();
     console.log('Order Service: Database connected');
 
     await setupExchanges();
+    await startOutbox(AppDataSource);
     console.log('Order Service: RabbitMQ exchanges configured');
 
     app.listen(settings.port, () => {

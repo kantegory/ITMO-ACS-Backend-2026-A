@@ -2,10 +2,10 @@ import { z } from 'zod';
 
 export const CreateCompanySchema = z.object({
   body: z.object({
-    title: z.string().min(1, 'Title is required').max(256, 'Title too long'),
+    title: z.string().trim().min(1, 'Title is required').max(256, 'Title too long'),
     description: z.string().max(4096).optional().nullable(),
-    logo_url: z.string().url('Invalid URL').optional().nullable(),
-    website: z.string().url('Invalid URL').optional().nullable(),
+    logo_url: z.string().max(500).url('Invalid URL').optional().nullable(),
+    website: z.string().max(255).url('Invalid URL').optional().nullable(),
   }),
 });
 
@@ -16,10 +16,10 @@ export const UpdateCompanySchema = z.object({
     id: z.coerce.number().int().positive(),
   }),
   body: z.object({
-    title: z.string().max(256).optional(),
+    title: z.string().trim().min(1).max(256).optional(),
     description: z.string().max(4096).nullable().optional(),
-    logo_url: z.string().url('Invalid URL').nullable().optional(),
-    website: z.string().url('Invalid URL').nullable().optional(),
+    logo_url: z.string().max(500).url('Invalid URL').nullable().optional(),
+    website: z.string().max(255).url('Invalid URL').nullable().optional(),
   }),
 });
 
@@ -27,13 +27,15 @@ export type UpdateCompanyDto = z.infer<typeof UpdateCompanySchema>['body'];
 
 export const CompanyListQuerySchema = z.object({
   query: z.object({
-    page: z.coerce.number().int().min(1).default(1),
+    page: z.coerce.number().int().min(1).max(10000000).default(1),
     page_size: z.coerce.number().int().min(1).max(100).default(20),
     search: z.string().optional(),
-    sort_by: z.enum(['created_at', 'title']).default('created_at'),
+    sort_by: z.enum(['created_at', 'title', 'rating']).default('created_at'),
     sort_order: z.enum(['asc', 'desc']).default('desc'),
   }),
 });
+
+export type CompanyListQuery = z.infer<typeof CompanyListQuerySchema>['query'];
 
 export interface CompanyResponse {
   id: number;

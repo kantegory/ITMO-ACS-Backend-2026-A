@@ -1,18 +1,9 @@
-import { publishEvent, Exchanges, RoutingKeys, setupExchanges } from '../../event-bus';
+import { EntityManager } from 'typeorm';
+import { enqueueEvent, Exchanges, RoutingKeys } from 'event-bus';
 import { UserResponse } from '../modules/auth/auth.dto';
 
-let exchangesSetup = false;
-
-async function ensureExchanges(): Promise<void> {
-  if (!exchangesSetup) {
-    await setupExchanges();
-    exchangesSetup = true;
-  }
-}
-
-export async function publishUserRegistered(user: UserResponse): Promise<void> {
-  await ensureExchanges();
-  await publishEvent(Exchanges.USER, RoutingKeys.USER_REGISTERED, {
+export async function queueUserRegistered(transaction: EntityManager, user: UserResponse): Promise<void> {
+  await enqueueEvent(transaction, Exchanges.USER, RoutingKeys.USER_REGISTERED, {
     userId: user.id,
     email: user.email,
     role: user.role,
@@ -21,9 +12,8 @@ export async function publishUserRegistered(user: UserResponse): Promise<void> {
   });
 }
 
-export async function publishUserRoleUpdated(userId: number, oldRole: string, newRole: string): Promise<void> {
-  await ensureExchanges();
-  await publishEvent(Exchanges.USER, RoutingKeys.USER_ROLE_UPDATED, {
+export async function queueUserRoleUpdated(transaction: EntityManager, userId: number, oldRole: string, newRole: string): Promise<void> {
+  await enqueueEvent(transaction, Exchanges.USER, RoutingKeys.USER_ROLE_UPDATED, {
     userId,
     oldRole,
     newRole,

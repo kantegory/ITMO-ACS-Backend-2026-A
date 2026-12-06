@@ -62,14 +62,11 @@ export class DiscountService {
   }
 
   isActive(discount: Discount): boolean {
-    const now = new Date();
-    return now >= discount.start_at && now <= discount.end_at;
+    return discount.isActive();
   }
 
   calculateFinalPrice(basePrice: number, discount: Discount | null): number {
-    if (!discount || !this.isActive(discount)) {
-      return basePrice;
-    }
-    return basePrice * (100 - discount.percentage) / 100;
+    if (!discount || !this.isActive(discount)) return Number(basePrice);
+    return Math.round(Math.round(Number(basePrice) * 100) * (100 - discount.percentage) / 100) / 100;
   }
 }

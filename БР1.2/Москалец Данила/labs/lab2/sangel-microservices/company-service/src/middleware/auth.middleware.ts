@@ -16,21 +16,18 @@ export async function authMiddleware(
   res: Response,
   next: NextFunction
 ) {
-  const authHeader = req.headers.authorization;
-
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json(errorResponse(401, 'No token provided'));
-  }
-
-  const token = authHeader.substring(7);
+  const match = req.headers.authorization?.match(/^Bearer (\S+)$/i);
+  if (!match) return res.status(401).json(errorResponse(401, 'No token provided'));
 
   try {
-    // Валидация токена через User Service
-    const response = await axios.post(`${settings.userServiceUrl}/internal/validate`, { token });
+    const response = await axios.post(`${settings.userServiceUrl}/internal/validate`, { token: match[1] }, { timeout: 3000 });
     req.user = response.data;
     next();
-  } catch (error: any) {
-    return res.status(401).json(errorResponse(401, 'Invalid or expired token'));
+  } catch (error) {
+    if (axios.isAxiosError(error) && error.response?.status === 401) {
+      return res.status(401).json(errorResponse(401, 'Invalid or expired token'));
+    }
+    return res.status(502).json(errorResponse(502, 'User Service unavailable'));
   }
 }
 

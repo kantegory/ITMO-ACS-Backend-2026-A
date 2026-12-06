@@ -79,4 +79,13 @@ export const Exchanges = {
 export const Queues = {
   ANALYTICS: 'analytics.queue',
   COMPANY: 'company.queue',
+  USER: 'user.queue',
 } as const;
+
+export const AnalyticsBindings = Object.values(Exchanges).map((exchange) => ({
+  exchange,
+  routingKey: '#',
+}));
+
+export const UserBindings = [{ exchange: Exchanges.COMPANY, routingKey: RoutingKeys.COMPANY_CREATED }];
+export const CompanyBindings = [{ exchange: Exchanges.USER, routingKey: RoutingKeys.USER_ROLE_UPDATED }];

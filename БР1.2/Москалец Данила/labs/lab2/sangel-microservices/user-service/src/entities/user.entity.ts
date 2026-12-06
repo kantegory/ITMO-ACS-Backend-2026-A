@@ -32,6 +32,9 @@ export class User {
   @Column({ type: 'boolean', default: false, name: 'is_verified' })
   is_verified: boolean;
 
+  @Column({ type: 'integer', default: 0 })
+  token_version: number;
+
   @CreateDateColumn({ name: 'created_at' })
   created_at: Date;
 

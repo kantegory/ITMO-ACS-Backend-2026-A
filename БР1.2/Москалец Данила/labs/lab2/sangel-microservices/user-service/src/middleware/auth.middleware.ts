@@ -1,38 +1,24 @@
 import { Request, Response, NextFunction } from 'express';
-import { verifyAccessToken } from '../utils/jwt';
+import { AuthService } from '../modules/auth/auth.service';
 import { errorResponse } from '../common/dto';
+import { JwtPayload } from '../utils/jwt';
 
 export interface AuthRequest extends Request {
-  user?: {
-    userId: number;
-    email: string;
-    role: string;
-  };
+  user?: JwtPayload;
 }
 
-export function authMiddleware(
-  req: AuthRequest,
-  res: Response,
-  next: NextFunction
-) {
-  const authHeader = req.headers.authorization;
+const auth = new AuthService();
 
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json(errorResponse(401, 'No token provided'));
+export async function authMiddleware(req: AuthRequest, res: Response, next: NextFunction) {
+  const match = req.headers.authorization?.match(/^Bearer (\S+)$/i);
+  if (!match) return res.status(401).json(errorResponse(401, 'No token provided'));
+
+  try {
+    const user = await auth.validateToken(match[1]);
+    if (!user) return res.status(401).json(errorResponse(401, 'Invalid or expired token'));
+    req.user = user;
+    next();
+  } catch (error) {
+    next(error);
   }
-
-  const token = authHeader.substring(7);
-  const payload = verifyAccessToken(token);
-
-  if (!payload) {
-    return res.status(401).json(errorResponse(401, 'Invalid or expired token'));
-  }
-
-  req.user = {
-    userId: payload.userId,
-    email: payload.email,
-    role: payload.role,
-  };
-
-  next();
 }

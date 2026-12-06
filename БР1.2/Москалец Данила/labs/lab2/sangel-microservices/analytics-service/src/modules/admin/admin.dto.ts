@@ -1,39 +1,52 @@
 import { z } from 'zod';
 
-// Activity Report Query
+const dates = {
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+};
+
+function validRange({ from, to }: { from?: string; to?: string }) {
+  return !from || !to || from <= to;
+}
+
 export const ActivityReportQuerySchema = z.object({
-  query: z.object({
-    period: z.enum(['day', 'week', 'month']).default('month'),
-    from: z.string().optional(),
-    to: z.string().optional(),
-  }),
-});
+  period: z.enum(['day', 'week', 'month']).default('month'),
+  ...dates,
+}).refine(validRange, 'from must be on or before to');
 
-export type ActivityReportQuery = z.infer<typeof ActivityReportQuerySchema>['query'];
+export const CompanyReportQuerySchema = z.object(dates).refine(validRange, 'from must be on or before to');
 
-// Company Report Query
-export const CompanyReportQuerySchema = z.object({
-  query: z.object({
-    from: z.string().optional(),
-    to: z.string().optional(),
-  }),
-});
+const pagination = {
+  page: z.coerce.number().int().min(1).max(10000000).default(1),
+  page_size: z.coerce.number().int().min(1).max(100).default(20),
+  sort_order: z.enum(['asc', 'desc']).default('desc'),
+};
 
-export type CompanyReportQuery = z.infer<typeof CompanyReportQuerySchema>['query'];
-
-// User List Query
 export const UserListQuerySchema = z.object({
-  query: z.object({
-    page: z.coerce.number().int().min(1).default(1),
-    page_size: z.coerce.number().int().min(1).max(100).default(20),
-    search: z.string().optional(),
-    role: z.enum(['ADMIN', 'USER', 'OWNER']).optional(),
-    sort_by: z.enum(['created_at', 'email']).default('created_at'),
-    sort_order: z.enum(['asc', 'desc']).default('desc'),
-  }),
+  ...pagination,
+  search: z.string().optional(),
+  role: z.enum(['ADMIN', 'USER', 'OWNER']).optional(),
+  sort_by: z.enum(['created_at', 'email']).default('created_at'),
 });
 
-export type UserListQuery = z.infer<typeof UserListQuerySchema>['query'];
+export const CompanyListQuerySchema = z.object({
+  ...pagination,
+  search: z.string().optional(),
+  sort_by: z.enum(['created_at', 'title', 'rating']).default('created_at'),
+});
+
+export const RequestListQuerySchema = z.object({
+  ...pagination,
+  company_id: z.coerce.number().int().positive().max(2147483647).optional(),
+  status: z.enum(['PENDING', 'ACCEPTED', 'REJECTED', 'CANCELLED']).optional(),
+  sort_by: z.enum(['created_at', 'status']).default('created_at'),
+});
+
+export type UserListQuery = z.infer<typeof UserListQuerySchema>;
+export type CompanyListQuery = z.infer<typeof CompanyListQuerySchema>;
+export type RequestListQuery = z.infer<typeof RequestListQuerySchema>;
+export type ActivityReportQuery = z.infer<typeof ActivityReportQuerySchema>;
+export type CompanyReportQuery = z.infer<typeof CompanyReportQuerySchema>;
 
 // Response Types
 export interface ActivityReportResponse {

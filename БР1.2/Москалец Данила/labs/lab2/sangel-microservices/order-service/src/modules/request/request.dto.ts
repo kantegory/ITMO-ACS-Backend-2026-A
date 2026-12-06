@@ -7,7 +7,7 @@ export const CreateRequestSchema = z.object({
   }),
   body: z.object({
     description: z.string().max(2048).optional().nullable(),
-  }),
+  }).default({}),
 });
 
 export type CreateRequestDto = z.infer<typeof CreateRequestSchema>['body'];
@@ -28,7 +28,7 @@ export type UpdateRequestStatusDto = z.infer<typeof UpdateRequestStatusSchema>['
 // List Requests Query
 export const RequestListQuerySchema = z.object({
   query: z.object({
-    page: z.coerce.number().int().min(1).default(1),
+    page: z.coerce.number().int().min(1).max(10000000).default(1),
     page_size: z.coerce.number().int().min(1).max(100).default(20),
     status: z.enum(['PENDING', 'ACCEPTED', 'REJECTED', 'CANCELLED']).optional(),
     sort_by: z.enum(['created_at', 'status']).default('created_at'),

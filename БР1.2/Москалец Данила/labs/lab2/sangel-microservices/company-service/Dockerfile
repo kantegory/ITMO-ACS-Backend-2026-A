@@ -1,19 +1,19 @@
-FROM node:20-alpine
+FROM node:22-alpine
 
 WORKDIR /app
 
-COPY package*.json ./
-COPY event-bus/package*.json ./event-bus/
+COPY shared/event-bus/package*.json shared/event-bus/
+RUN npm ci --prefix shared/event-bus
+COPY shared/event-bus/ shared/event-bus/
+RUN npm run build --prefix shared/event-bus && npm prune --omit=dev --prefix shared/event-bus
 
+WORKDIR /app/company-service
+COPY company-service/package*.json ./
 RUN npm ci
-RUN cd event-bus && npm ci
+COPY company-service/tsconfig.json ./
+COPY company-service/src/ src/
+RUN npm run build && npm prune --omit=dev
 
-COPY . .
-COPY event-bus ./event-bus
-
-RUN cd event-bus && npm run build
-RUN npm run build
-
+USER node
 EXPOSE 8002
-
 CMD ["node", "dist/index.js"]

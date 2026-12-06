@@ -24,3 +24,7 @@ export const settings = {
 
   bcryptRounds: parseInt(process.env.BCRYPT_ROUNDS || '10', 10),
 };
+if (!settings.jwt.accessSecret || !settings.jwt.refreshSecret ||
+    settings.jwt.accessSecret === settings.jwt.refreshSecret) {
+  throw new Error('Set distinct JWT_ACCESS_SECRET and JWT_REFRESH_SECRET values');
+}

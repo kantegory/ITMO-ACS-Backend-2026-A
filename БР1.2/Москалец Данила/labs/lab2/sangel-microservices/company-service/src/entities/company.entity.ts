@@ -19,6 +19,9 @@ export class Company extends BaseEntity {
   @Column({ name: 'user_id' })
   user_id: number;
 
+  @Column({ default: false })
+  owner_event_queued: boolean;
+
   @OneToMany(() => Service, (service) => service.company)
   services: Service[];
 }

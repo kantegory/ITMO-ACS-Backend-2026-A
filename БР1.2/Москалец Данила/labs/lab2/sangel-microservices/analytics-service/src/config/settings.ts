@@ -11,7 +11,4 @@ export const settings = {
   companyServiceUrl: process.env.COMPANY_SERVICE_URL || 'http://localhost:8002',
   orderServiceUrl: process.env.ORDER_SERVICE_URL || 'http://localhost:8003',
 
-  jwt: {
-    accessSecret: process.env.JWT_ACCESS_SECRET || 'analytics-service-secret-key',
-  },
 };

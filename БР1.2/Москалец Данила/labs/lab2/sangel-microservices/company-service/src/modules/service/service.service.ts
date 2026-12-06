@@ -1,70 +1,78 @@
-import { Repository, In } from 'typeorm';
+import { EntityManager, In, SelectQueryBuilder } from 'typeorm';
 import { Service } from '../../entities/service.entity';
 import { ServiceCategory } from '../../entities/service-category.entity';
-import { Discount } from '../../entities/discount.entity';
 import { Company } from '../../entities/company.entity';
 import { Category } from '../../entities/category.entity';
 import { AppDataSource } from '../../config/database';
-import { CreateServiceDto, UpdateServiceDto, ServiceListQuery } from './service.dto';
-import { publishServiceCreated } from '../../events/company.publisher';
+import { CreateServiceDto, UpdateServiceDto, CompanyServicesQuery, ServiceListQuery } from './service.dto';
+import { queueServiceCreated } from '../../events/company.publisher';
+import { getRatings } from '../../utils/services-client';
+
+const activeDiscount = 'discount.start_at <= NOW() AND discount.end_at >= NOW()';
 
 export class ServiceService {
-  private serviceRepository: Repository<Service>;
-  private serviceCategoryRepository: Repository<ServiceCategory>;
-  private discountRepository: Repository<Discount>;
-  private companyRepository: Repository<Company>;
-  private categoryRepository: Repository<Category>;
+  private serviceRepository = AppDataSource.getRepository(Service);
 
-  constructor() {
-    this.serviceRepository = AppDataSource.getRepository(Service);
-    this.serviceCategoryRepository = AppDataSource.getRepository(ServiceCategory);
-    this.discountRepository = AppDataSource.getRepository(Discount);
-    this.companyRepository = AppDataSource.getRepository(Company);
-    this.categoryRepository = AppDataSource.getRepository(Category);
-  }
-
-  async findByCompanyId(
-    companyId: number,
-    page: number,
-    pageSize: number,
-    categoryId?: number,
-    isPublished?: boolean,
-    sortBy: string = 'created_at',
-    sortOrder: 'asc' | 'desc' = 'desc'
-  ): Promise<[Service[], number]> {
-    const qb = this.serviceRepository
-      .createQueryBuilder('service')
+  private catalogQuery() {
+    return this.serviceRepository.createQueryBuilder('service')
+      .leftJoinAndSelect('service.company', 'company')
       .leftJoinAndSelect('service.service_categories', 'service_categories')
       .leftJoinAndSelect('service_categories.category', 'category')
       .leftJoinAndSelect('service.discount', 'discount')
-      .where('service.company_id = :companyId', { companyId });
-
-    if (isPublished !== undefined) {
-      qb.andWhere('service.is_published = :isPublished', { isPublished });
-    }
-
-    if (categoryId) {
-      qb.andWhere('category.id = :categoryId', { categoryId });
-    }
-
-    const allowedSortFields = ['created_at', 'name', 'base_price'];
-    const orderBy = allowedSortFields.includes(sortBy) ? sortBy : 'created_at';
-
-    qb.skip((page - 1) * pageSize)
-      .take(pageSize)
-      .orderBy(`service.${orderBy}`, sortOrder.toUpperCase() as 'ASC' | 'DESC');
-
-    return qb.getManyAndCount();
+      .where('service.is_published');
   }
 
-  async findById(id: number): Promise<Service> {
+  private filterCategory(query: SelectQueryBuilder<Service>, categoryId?: number) {
+    if (categoryId !== undefined) {
+      query.andWhere(
+        'EXISTS (SELECT 1 FROM service_categories sc JOIN categories c ON c.id = sc.category_id ' +
+        'WHERE sc.service_id = service.id AND c.id = :categoryId AND c.is_published)',
+        { categoryId },
+      );
+    }
+  }
+
+  private async list(
+    query: SelectQueryBuilder<Service>,
+    { page, page_size, sort_by, sort_order }: ServiceListQuery | CompanyServicesQuery,
+  ): Promise<[Service[], number]> {
+    const direction = sort_order === 'asc' ? 'ASC' : 'DESC';
+    switch (sort_by) {
+      case 'price':
+      case 'base_price':
+        query.orderBy('service.base_price', direction);
+        break;
+      case 'final_price':
+        query.addSelect(
+          `CASE WHEN ${activeDiscount}
+            THEN ROUND(service.base_price * (100 - discount.percentage) / 100, 2)
+            ELSE service.base_price END`, 'final_price',
+        ).orderBy('final_price', direction);
+        break;
+      case 'rating': {
+        const ratings = await getRatings('services');
+        const values = Object.fromEntries([...ratings].map(([id, rating]) => [id, rating.avg_rating]));
+        query.addSelect('(CAST(:ratings AS jsonb) ->> CAST(service.id AS text))::numeric', 'service_rating')
+          .setParameter('ratings', JSON.stringify(values))
+          .orderBy('service_rating', direction, 'NULLS LAST');
+        break;
+      }
+      case 'name':
+        query.orderBy('service.name', direction);
+        break;
+      default:
+        query.orderBy('service.created_at', direction);
+    }
+
+    return query.addOrderBy('service.id', direction).skip((page - 1) * page_size).take(page_size).getManyAndCount();
+  }
+
+  async findById(id: number, publicOnly = false): Promise<Service> {
     const service = await this.serviceRepository.findOne({
-      where: { id },
+      where: { id, ...(publicOnly ? { is_published: true } : {}) },
       relations: ['company', 'service_categories', 'service_categories.category', 'discount'],
     });
-    if (!service) {
-      throw new Error('Service not found');
-    }
+    if (!service) throw new Error('Service not found');
     return service;
   }
 
@@ -73,162 +81,80 @@ export class ServiceService {
       where: { id: serviceId },
       relations: ['company'],
     });
-    if (!service) return false;
+    if (!service) throw new Error('Service not found');
     return service.company.user_id === userId;
   }
 
   async create(companyId: number, dto: CreateServiceDto): Promise<Service> {
-    const company = await this.companyRepository.findOne({ where: { id: companyId } });
-    if (!company) {
-      throw new Error('Company not found');
-    }
-
-    const service = this.serviceRepository.create({
-      company_id: companyId,
-      name: dto.name,
-      description: dto.description || null,
-      base_price: dto.price,
-      is_published: dto.is_published ?? true,
+    const id = await AppDataSource.transaction(async (manager) => {
+      const service = await manager.save(Service, {
+        company_id: companyId,
+        name: dto.name,
+        description: dto.description ?? null,
+        base_price: dto.price,
+        is_published: dto.is_published ?? true,
+      });
+      await this.replaceCategories(manager, service.id, dto.category_ids);
+      await queueServiceCreated(manager, service);
+      return service.id;
     });
-
-    const savedService = await this.serviceRepository.save(service);
-    await publishServiceCreated(savedService);  
-
-    if (dto.category_ids && dto.category_ids.length > 0) {
-      await this.addCategoriesToService(savedService.id, dto.category_ids);
-    }
-
-    return this.findById(savedService.id);
+    return this.findById(id);
   }
 
   async update(id: number, dto: UpdateServiceDto): Promise<Service> {
-    const service = await this.findById(id);
+    await AppDataSource.transaction(async (manager) => {
+      const service = await manager.findOne(Service, { where: { id }, lock: { mode: 'pessimistic_write' } });
+      if (!service) throw new Error('Service not found');
 
-    if (dto.name !== undefined) service.name = dto.name;
-    if (dto.description !== undefined) service.description = dto.description;
-    if (dto.price !== undefined) service.base_price = dto.price;
-    if (dto.is_published !== undefined) service.is_published = dto.is_published;
+      if (dto.name !== undefined) service.name = dto.name;
+      if (dto.description !== undefined) service.description = dto.description;
+      if (dto.price !== undefined) service.base_price = dto.price;
+      if (dto.is_published !== undefined) service.is_published = dto.is_published;
 
-    await this.serviceRepository.save(service);
-
-    if (dto.category_ids !== undefined) {
-      await this.serviceCategoryRepository.delete({ service_id: id });
-      if (dto.category_ids.length > 0) {
-        await this.addCategoriesToService(id, dto.category_ids);
-      }
-    }
-
+      await manager.save(service);
+      if (dto.category_ids !== undefined) await this.replaceCategories(manager, id, dto.category_ids);
+    });
     return this.findById(id);
   }
 
   async delete(id: number): Promise<void> {
-    const service = await this.findById(id);
-    await this.serviceRepository.remove(service);
+    const result = await this.serviceRepository.delete(id);
+    if (!result.affected) throw new Error('Service not found');
   }
 
-  private async addCategoriesToService(serviceId: number, categoryIds: number[]): Promise<void> {
-    const uniqueCategoryIds = [...new Set(categoryIds)];
-    const existingCategories = await this.categoryRepository.find({
-      where: { id: In(uniqueCategoryIds) },
-    });
-
-    if (existingCategories.length !== uniqueCategoryIds.length) {
+  private async replaceCategories(manager: EntityManager, serviceId: number, categoryIds: number[]): Promise<void> {
+    const ids = [...new Set(categoryIds)];
+    if (ids.length && await manager.countBy(Category, { id: In(ids) }) !== ids.length) {
       throw new Error('One or more categories not found');
     }
 
-    const serviceCategories = uniqueCategoryIds.map((categoryId) => {
-      return this.serviceCategoryRepository.create({
-        service_id: serviceId,
-        category_id: categoryId,
-      });
-    });
-
-    await this.serviceCategoryRepository.save(serviceCategories);
+    await manager.delete(ServiceCategory, { service_id: serviceId });
+    if (ids.length) {
+      await manager.insert(ServiceCategory, ids.map((category_id) => ({ service_id: serviceId, category_id })));
+    }
   }
 
   async getCatalog(query: ServiceListQuery): Promise<[Service[], number]> {
-    const {
-      page,
-      page_size,
-      search,
-      company_id,
-      category_id,
-      price_min,
-      price_max,
-      with_discount,
-      sort_by,
-      sort_order,
-    } = query;
-
-    const qb = this.serviceRepository
-      .createQueryBuilder('service')
-      .leftJoinAndSelect('service.company', 'company')
-      .leftJoinAndSelect('service.service_categories', 'service_categories')
-      .leftJoinAndSelect('service_categories.category', 'category')
-      .leftJoinAndSelect('service.discount', 'discount')
-      .where('service.is_published = :published', { published: true });
-
+    const { search, company_id, category_id, price_min, price_max, with_discount } = query;
+    const services = this.catalogQuery();
     if (search) {
-      qb.andWhere('(service.name ILIKE :search OR service.description ILIKE :search)', {
-        search: `%${search}%`,
-      });
+      services.andWhere('(service.name ILIKE :search OR service.description ILIKE :search)', { search: `%${search}%` });
     }
+    if (company_id) services.andWhere('service.company_id = :companyId', { companyId: company_id });
+    this.filterCategory(services, category_id);
+    if (price_min !== undefined) services.andWhere('service.base_price >= :priceMin', { priceMin: price_min });
+    if (price_max !== undefined) services.andWhere('service.base_price <= :priceMax', { priceMax: price_max });
+    if (with_discount) services.andWhere(activeDiscount);
 
-    if (company_id) {
-      qb.andWhere('service.company_id = :companyId', { companyId: company_id });
-    }
-
-    if (category_id) {
-      qb.andWhere('category.id = :categoryId', { categoryId: category_id });
-    }
-
-    if (price_min !== undefined) {
-      qb.andWhere('service.base_price >= :priceMin', { priceMin: price_min });
-    }
-    if (price_max !== undefined) {
-      qb.andWhere('service.base_price <= :priceMax', { priceMax: price_max });
-    }
-
-    if (with_discount) {
-      qb.andWhere('discount.id IS NOT NULL');
-      qb.andWhere('discount.start_at <= NOW()');
-      qb.andWhere('discount.end_at >= NOW()');
-    }
-
-    const sortOrderDir = sort_order.toUpperCase() as 'ASC' | 'DESC';
-
-    switch (sort_by) {
-      case 'price':
-        qb.orderBy('service.base_price', sortOrderDir);
-        break;
-      case 'final_price':
-        qb.addSelect(
-          'COALESCE(service.base_price * (100 - COALESCE(discount.percentage, 0)) / 100, service.base_price)',
-          'final_price'
-        );
-        qb.orderBy('final_price', sortOrderDir);
-        break;
-      case 'rating':
-        // Сортировка по рейтингу - пока используем created_at, т.к. рейтинг из другого сервиса
-        qb.orderBy('service.created_at', sortOrderDir);
-        break;
-      default:
-        qb.orderBy('service.created_at', sortOrderDir);
-    }
-
-    qb.skip((page - 1) * page_size).take(page_size);
-
-    return qb.getManyAndCount();
+    return this.list(services, query);
   }
 
-  async getCompanyServicesPublic(
-    companyId: number,
-    page: number,
-    pageSize: number,
-    categoryId?: number,
-    sortBy: string = 'created_at',
-    sortOrder: 'asc' | 'desc' = 'desc'
-  ): Promise<[Service[], number]> {
-    return this.findByCompanyId(companyId, page, pageSize, categoryId, true, sortBy, sortOrder);
+  async getCompanyServicesPublic(companyId: number, query: CompanyServicesQuery): Promise<[Service[], number]> {
+    if (!await AppDataSource.getRepository(Company).existsBy({ id: companyId })) {
+      throw new Error('Company not found');
+    }
+    const services = this.catalogQuery().andWhere('service.company_id = :companyId', { companyId });
+    this.filterCategory(services, query.category_id);
+    return this.list(services, query);
   }
 }

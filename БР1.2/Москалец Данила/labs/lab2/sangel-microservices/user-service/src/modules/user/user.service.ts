@@ -1,4 +1,5 @@
 import { Repository } from 'typeorm';
+import { RefreshSession } from '../../entities/refresh-session.entity';
 import { User } from '../../entities/user.entity';
 import { AppDataSource } from '../../config/database';
 import { checkPassword } from '../../utils/check-password';
@@ -13,24 +14,8 @@ export class UserService {
   }
 
   async updateProfile(userId: number, dto: UpdateProfileDto): Promise<User> {
-    const user = await this.userRepository.findOne({ where: { id: userId } });
-    
-    if (!user) {
-      throw new Error('User not found');
-    }
-
-    if (dto.first_name !== undefined) {
-      user.first_name = dto.first_name;
-    }
-    if (dto.last_name !== undefined) {
-      user.last_name = dto.last_name;
-    }
-    if (dto.middle_name !== undefined) {
-      user.middle_name = dto.middle_name;
-    }
-
-    await this.userRepository.save(user);
-    return user;
+    if (Object.keys(dto).length) await this.userRepository.update(userId, dto);
+    return this.getUserById(userId);
   }
 
   async changePassword(userId: number, dto: ChangePasswordDto): Promise<void> {
@@ -45,8 +30,15 @@ export class UserService {
       throw new Error('Current password is incorrect');
     }
 
-    user.password = await hashPassword(dto.new_password);
-    await this.userRepository.save(user);
+    const newPassword = await hashPassword(dto.new_password);
+    await AppDataSource.transaction(async (manager) => {
+      const updated = await manager.update(User, { id: userId, password: user.password }, {
+        password: newPassword,
+        token_version: () => 'token_version + 1',
+      });
+      if (!updated.affected) throw new Error('Current password is incorrect');
+      await manager.delete(RefreshSession, { user_id: userId });
+    });
   }
 
   async getUserById(userId: number): Promise<User> {

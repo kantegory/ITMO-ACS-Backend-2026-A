@@ -1,4 +1,4 @@
-import { Request, Response } from 'express';
+import { Request, Response, NextFunction } from 'express';
 import { CategoryService } from './category.service';
 import { successResponse, errorResponse } from '../../common/dto';
 import { AuthRequest } from '../../middleware/auth.middleware';
@@ -11,25 +11,25 @@ export class CategoryController {
     this.categoryService = new CategoryService();
   }
 
-  list = async (req: Request, res: Response) => {
+  list = async (req: Request, res: Response, next: NextFunction) => {
     try {
       const categories = await this.categoryService.findAll();
       res.status(200).json(successResponse(categories));
     } catch (error: any) {
-      res.status(400).json(errorResponse(400, error.message));
+      next(error);
     }
   };
 
-  listAll = async (req: AuthRequest, res: Response) => {
+  listAll = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const categories = await this.categoryService.findAllAdmin();
       res.status(200).json(successResponse(categories));
     } catch (error: any) {
-      res.status(400).json(errorResponse(400, error.message));
+      next(error);
     }
   };
 
-  create = async (req: AuthRequest, res: Response) => {
+  create = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const category = await this.categoryService.create(req.body);
       res.status(201).json(successResponse(category));
@@ -37,12 +37,12 @@ export class CategoryController {
       if (error.message === 'Category with this title already exists') {
         res.status(409).json(errorResponse(409, error.message));
       } else {
-        res.status(400).json(errorResponse(400, error.message));
+        next(error);
       }
     }
   };
 
-  update = async (req: AuthRequest, res: Response) => {
+  update = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const id = parseIdParam(req.params.id, 'id');
       const category = await this.categoryService.update(id, req.body);
@@ -53,12 +53,12 @@ export class CategoryController {
       } else if (error.message === 'Category with this title already exists') {
         res.status(409).json(errorResponse(409, error.message));
       } else {
-        res.status(400).json(errorResponse(400, error.message));
+        next(error);
       }
     }
   };
 
-  delete = async (req: AuthRequest, res: Response) => {
+  delete = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const id = parseIdParam(req.params.id, 'id');
       await this.categoryService.delete(id);
@@ -67,7 +67,7 @@ export class CategoryController {
       if (error.message === 'Category not found') {
         res.status(404).json(errorResponse(404, error.message));
       } else {
-        res.status(400).json(errorResponse(400, error.message));
+        next(error);
       }
     }
   };

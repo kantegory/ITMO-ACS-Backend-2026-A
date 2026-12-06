@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 export const CreateCategorySchema = z.object({
   body: z.object({
-    title: z.string().min(1, 'Title is required').max(128, 'Title too long'),
+    title: z.string().trim().min(1, 'Title is required').max(128, 'Title too long'),
     is_published: z.boolean().default(true).optional(),
   }),
 });
@@ -14,7 +14,7 @@ export const UpdateCategorySchema = z.object({
     id: z.coerce.number().int().positive(),
   }),
   body: z.object({
-    title: z.string().min(1).max(128).optional(),
+    title: z.string().trim().min(1).max(128).optional(),
     is_published: z.boolean().optional(),
   }),
 });

@@ -1,34 +1,31 @@
 import amqp from 'amqplib';
 
-let connection: amqp.ChannelModel | null = null;
-let channel: amqp.Channel | null = null;
+let connection: Promise<amqp.ChannelModel> | undefined;
+let channel: Promise<amqp.ConfirmChannel> | undefined;
 
-export async function getConnection(): Promise<amqp.ChannelModel> {
-  if (!connection) {
-    const url = process.env.RABBITMQ_URL || 'amqp://localhost:5672';
-    connection = await amqp.connect(url);
-    console.log(' RabbitMQ connected');
-  }
+export function getConnection(): Promise<amqp.ChannelModel> {
+  connection ??= amqp.connect(process.env.RABBITMQ_URL || 'amqp://localhost:5672', {
+    timeout: 5000,
+  }).then((model) => {
+    model.on('error', (error) => console.error('RabbitMQ connection error:', error.message));
+    model.on('close', () => {
+      console.error('RabbitMQ connection closed. Restarting to restore subscriptions.');
+      process.exit(1);
+    });
+    return model;
+  });
   return connection;
 }
 
-export async function getChannel(): Promise<amqp.Channel> {
-  if (!channel) {
-    const conn = await getConnection();
-    channel = await conn.createChannel();
-    console.log(' RabbitMQ channel created');
-  }
+export function getChannel(): Promise<amqp.ConfirmChannel> {
+  channel ??= getConnection().then(async (model) => {
+    const confirmed = await model.createConfirmChannel();
+    confirmed.on('error', (error) => console.error('RabbitMQ channel error:', error.message));
+    confirmed.on('close', () => {
+      console.error('RabbitMQ channel closed. Restarting to restore subscriptions.');
+      process.exit(1);
+    });
+    return confirmed;
+  });
   return channel;
-}
-
-export async function closeConnection(): Promise<void> {
-  if (channel) {
-    await channel.close();
-    channel = null;
-  }
-  if (connection) {
-    await connection.close();
-    connection = null;
-  }
-  console.log('🔌 RabbitMQ connection closed');
 }

@@ -1,173 +1,116 @@
-import { Repository } from 'typeorm';
+import { createHash } from 'node:crypto';
+import { EntityManager, LessThanOrEqual } from 'typeorm';
 import { User, UserRole } from '../../entities/user.entity';
+import { RefreshSession } from '../../entities/refresh-session.entity';
 import { AppDataSource } from '../../config/database';
+import { settings } from '../../config/settings';
 import { hashPassword } from '../../utils/hash-password';
 import { checkPassword } from '../../utils/check-password';
-import { generateAccessToken, generateRefreshToken, JwtPayload, verifyRefreshToken } from '../../utils/jwt';
+import { generateAccessToken, generateRefreshToken, JwtPayload, verifyAccessToken, verifyRefreshToken } from '../../utils/jwt';
 import { RegisterDto, LoginDto, TokenPairResponse, UserResponse } from './auth.dto';
-import { publishUserRegistered, publishUserRoleUpdated } from '../../events/user.publisher';
+import { queueUserRegistered } from '../../events/user.publisher';
 
+export function toUserResponse(user: User): UserResponse {
+  return {
+    id: user.id,
+    email: user.email,
+    role: user.role,
+    first_name: user.first_name,
+    last_name: user.last_name,
+    middle_name: user.middle_name,
+    is_verified: user.is_verified,
+    created_at: user.created_at,
+  };
+}
+
+function tokenHash(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
 
 export class AuthService {
-  private userRepository: Repository<User>;
+  private userRepository = AppDataSource.getRepository(User);
 
-  constructor() {
-    this.userRepository = AppDataSource.getRepository(User);
-  }
-
-  private toUserResponse(user: User): UserResponse {
-    return {
-      id: user.id,
-      email: user.email,
-      role: user.role,
-      first_name: user.first_name,
-      last_name: user.last_name,
-      middle_name: user.middle_name,
-      is_verified: user.is_verified,
-      created_at: user.created_at,
-    };
-  }
-
-  private generateTokens(user: User): TokenPairResponse {
+  private async issueTokens(user: User, manager: EntityManager): Promise<TokenPairResponse> {
     const payload: JwtPayload = {
       userId: user.id,
       email: user.email,
       role: user.role,
+      version: user.token_version,
     };
-
+    const refreshToken = generateRefreshToken(payload);
+    await manager.insert(RefreshSession, {
+      user_id: user.id,
+      token_hash: tokenHash(refreshToken),
+      expires_at: new Date(Date.now() + settings.jwt.refreshExpiresIn * 1000),
+    });
     return {
       access_token: generateAccessToken(payload),
-      refresh_token: generateRefreshToken(payload),
-      expires_in: 900,
+      refresh_token: refreshToken,
+      expires_in: settings.jwt.accessExpiresIn,
     };
   }
 
   async register(dto: RegisterDto): Promise<UserResponse> {
-    const existingUser = await this.userRepository.findOne({
-      where: { email: dto.email },
+    const password = await hashPassword(dto.password);
+    return AppDataSource.transaction(async (transaction) => {
+      const user = await transaction.save(User, {
+        ...dto,
+        password,
+        middle_name: dto.middle_name ?? null,
+        role: UserRole.USER,
+      });
+      const response = toUserResponse(user);
+      await queueUserRegistered(transaction, response);
+      return response;
     });
-
-    if (existingUser) {
-      throw new Error('User with this email already exists');
-    }
-
-    const hashedPassword = await hashPassword(dto.password);
-    
-    const user = this.userRepository.create({
-      email: dto.email,
-      password: hashedPassword,
-      first_name: dto.first_name,
-      last_name: dto.last_name,
-      middle_name: dto.middle_name || null,
-      role: UserRole.USER,
-      is_verified: false,
-    });
-
-    await this.userRepository.save(user);
-
-    await publishUserRegistered(this.toUserResponse(user));
-
-    console.log(`[MOCK] Verification email sent to ${user.email}`);
-
-    return this.toUserResponse(user);
   }
 
   async login(dto: LoginDto): Promise<{ user: UserResponse; tokens: TokenPairResponse }> {
-    const user = await this.userRepository.findOne({
-      where: { email: dto.email },
+    const user = await this.userRepository.findOneBy({ email: dto.email });
+    if (!user || !await checkPassword(dto.password, user.password)) {
+      throw new Error('Invalid email or password');
+    }
+
+    return AppDataSource.transaction(async (manager) => {
+      const current = await manager.findOne(User, { where: { id: user.id }, lock: { mode: 'pessimistic_write' } });
+      if (!current || current.password !== user.password) {
+        throw new Error('Invalid email or password');
+      }
+
+      await manager.delete(RefreshSession, { user_id: user.id, expires_at: LessThanOrEqual(new Date()) });
+      return { user: toUserResponse(current), tokens: await this.issueTokens(current, manager) };
     });
-
-    if (!user) {
-      throw new Error('Invalid email or password');
-    }
-
-    const isPasswordValid = await checkPassword(dto.password, user.password);
-    if (!isPasswordValid) {
-      throw new Error('Invalid email or password');
-    }
-
-    const tokens = this.generateTokens(user);
-
-    return {
-      user: this.toUserResponse(user),
-      tokens,
-    };
   }
 
   async refreshToken(refreshToken: string): Promise<TokenPairResponse> {
     const payload = verifyRefreshToken(refreshToken);
+    if (!payload) throw new Error('Invalid or expired refresh token');
 
-    if (!payload) {
-      throw new Error('Invalid or expired refresh token');
-    }
+    return AppDataSource.transaction(async (manager) => {
+      const user = await manager.findOne(User, { where: { id: payload.userId }, lock: { mode: 'pessimistic_write' } });
+      if (!user) throw new Error('Invalid or expired refresh token');
 
-    const user = await this.userRepository.findOne({
-      where: { id: payload.userId },
+      const deleted = await manager.delete(RefreshSession, { token_hash: tokenHash(refreshToken), user_id: user.id });
+      if (!deleted.affected) throw new Error('Invalid or expired refresh token');
+      return this.issueTokens(user, manager);
     });
-
-    if (!user) {
-      throw new Error('User not found');
-    }
-
-    return this.generateTokens(user);
   }
 
   async logout(refreshToken: string): Promise<void> {
-    console.log(`[MOCK] Logout for token: ${refreshToken.substring(0, 20)}...`);
+    await AppDataSource.getRepository(RefreshSession).delete({ token_hash: tokenHash(refreshToken) });
   }
 
   async getCurrentUser(userId: number): Promise<UserResponse> {
-    const user = await this.userRepository.findOne({
-      where: { id: userId },
-    });
-
-    if (!user) {
-      throw new Error('User not found');
-    }
-
-    return this.toUserResponse(user);
+    const user = await this.userRepository.findOneBy({ id: userId });
+    if (!user) throw new Error('User not found');
+    return toUserResponse(user);
   }
 
-  // Внутренние методы для других сервисов
-  async getUserById(id: number): Promise<UserResponse> {
-    return this.getCurrentUser(id);
-  }
-
-  async updateProfile(userId: number, data: { first_name?: string; last_name?: string; middle_name?: string | null }): Promise<UserResponse> {
-    const user = await this.userRepository.findOne({ where: { id: userId } });
-    if (!user) {
-      throw new Error('User not found');
-    }
-
-    if (data.first_name !== undefined) user.first_name = data.first_name;
-    if (data.last_name !== undefined) user.last_name = data.last_name;
-    if (data.middle_name !== undefined) user.middle_name = data.middle_name;
-
-    await this.userRepository.save(user);
-    return this.toUserResponse(user);
-  }
-
-  async changePassword(userId: number, oldPassword: string, newPassword: string): Promise<void> {
-    const user = await this.userRepository.findOne({ where: { id: userId } });
-    if (!user) {
-      throw new Error('User not found');
-    }
-
-    const isValid = await checkPassword(oldPassword, user.password);
-    if (!isValid) {
-      throw new Error('Current password is incorrect');
-    }
-
-    user.password = await hashPassword(newPassword);
-    await this.userRepository.save(user);
-  }
-
-  async validateToken(token: string): Promise<{ userId: number; role: string }> {
-    const { verifyAccessToken } = require('../../utils/jwt');
+  async validateToken(token: string): Promise<JwtPayload | null> {
     const payload = verifyAccessToken(token);
-    if (!payload) {
-      throw new Error('Invalid token');
-    }
-    return { userId: payload.userId, role: payload.role };
+    if (!payload) return null;
+    const user = await this.userRepository.findOneBy({ id: payload.userId });
+    if (!user || (payload.version ?? 0) !== user.token_version) return null;
+    return { userId: user.id, email: user.email, role: user.role };
   }
 }

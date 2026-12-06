@@ -1,31 +1,35 @@
 import { getChannel } from './connection';
-import { Exchanges } from './events';
+import { bindQueue } from './consumer';
+import { AnalyticsBindings, CompanyBindings, Exchanges, Queues, UserBindings } from './events';
 
-// Объявляем exchanges при старте
 export async function setupExchanges(): Promise<void> {
   const channel = await getChannel();
-  
   for (const exchange of Object.values(Exchanges)) {
     await channel.assertExchange(exchange, 'topic', { durable: true });
-    console.log(`Exchange declared: ${exchange}`);
   }
+
+  await bindQueue(Queues.ANALYTICS, AnalyticsBindings);
+  await bindQueue(Queues.COMPANY, CompanyBindings);
+  await bindQueue(Queues.USER, UserBindings);
 }
 
-export async function publishEvent(
+export async function publishEvent<T extends object>(
   exchange: string,
   routingKey: string,
-  data: any
+  data: T & { timestamp?: string },
 ): Promise<void> {
-  try {
-    const channel = await getChannel();
-    const message = Buffer.from(JSON.stringify({
-      ...data,
-      timestamp: data.timestamp || new Date().toISOString(),
-    }));
-    
-    channel.publish(exchange, routingKey, message, { persistent: true });
-    console.log(`📤 Event published: ${routingKey}`, data);
-  } catch (error) {
-    console.error(`Failed to publish event ${routingKey}:`, error);
-  }
+  const channel = await getChannel();
+  const message = Buffer.from(JSON.stringify({
+    ...data,
+    timestamp: data.timestamp ?? new Date().toISOString(),
+  }));
+
+  await new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error(`RabbitMQ did not confirm ${routingKey}`)), 5000);
+    channel.publish(exchange, routingKey, message, { persistent: true }, (error) => {
+      clearTimeout(timeout);
+      if (error) reject(error);
+      else resolve();
+    });
+  });
 }

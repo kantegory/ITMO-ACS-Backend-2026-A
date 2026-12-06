@@ -1,5 +1,6 @@
 import { DataSource } from 'typeorm';
 import { settings } from './settings';
+import { RefreshSession } from '../entities/refresh-session.entity';
 import { User } from '../entities/user.entity';
 
 export const AppDataSource = new DataSource({
@@ -11,5 +12,5 @@ export const AppDataSource = new DataSource({
   database: settings.db.name,
   synchronize: true,
   logging: settings.isDev,
-  entities: [User],
+  entities: [User, RefreshSession],
 });

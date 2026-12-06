@@ -1,11 +1,18 @@
-import { Response } from 'express';
+import { Response, NextFunction } from 'express';
 import { FavoriteService } from './favorite.service';
 import { successResponse, errorResponse } from '../../common/dto';
 import { AuthRequest } from '../../middleware/auth.middleware';
-import { getPaginationParams, buildPaginatedResponse } from '../../common/pagination';
+import { buildPaginatedResponse } from '../../common/pagination';
 import { parseIdParam } from '../../utils/parse-id-param';
 import axios from 'axios';
+import { z } from 'zod';
+
 import { settings } from '../../config/settings';
+
+const favoritesQuery = z.object({
+  page: z.coerce.number().int().min(1).max(10000000).default(1),
+  page_size: z.coerce.number().int().min(1).max(100).default(20),
+});
 
 export class FavoriteController {
   private favoriteService: FavoriteService;
@@ -14,20 +21,17 @@ export class FavoriteController {
     this.favoriteService = new FavoriteService();
   }
 
-  getMyFavorites = async (req: AuthRequest, res: Response) => {
+  getMyFavorites = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user?.userId!;
-      const { page, page_size } = getPaginationParams(
-        req.query.page as any,
-        req.query.page_size as any
-      );
-      
+      const { page, page_size } = favoritesQuery.parse(req.query);
+
       const [favorites, total] = await this.favoriteService.findByUser(userId, page, page_size);
       
       const enriched = await Promise.all(favorites.map(async (fav) => {
         let serviceInfo = null;
         try {
-          const response = await axios.get(`${settings.companyServiceUrl}/api/v1/services/${fav.service_id}`);
+          const response = await axios.get(`${settings.companyServiceUrl}/api/v1/services/${fav.service_id}`, { timeout: 5000 });
           serviceInfo = response.data.data;
         } catch (error) {
           // Service not found
@@ -42,7 +46,7 @@ export class FavoriteController {
           },
           price: serviceInfo?.price || 0,
           final_price: serviceInfo?.final_price || 0,
-          avg_rating: null,
+          avg_rating: serviceInfo?.avg_rating ?? null,
           added_at: fav.created_at,
         };
       }));
@@ -51,11 +55,11 @@ export class FavoriteController {
         buildPaginatedResponse(enriched, total, { page, page_size })
       ));
     } catch (error: any) {
-      res.status(400).json(errorResponse(400, error.message));
+      next(error);
     }
   };
 
-  addToFavorites = async (req: AuthRequest, res: Response) => {
+  addToFavorites = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user?.userId!;
       const serviceId = parseIdParam(req.params.service_id, 'service_id');
@@ -68,12 +72,12 @@ export class FavoriteController {
       } else if (error.message === 'Service already in favorites') {
         res.status(409).json(errorResponse(409, error.message));
       } else {
-        res.status(400).json(errorResponse(400, error.message));
+        next(error);
       }
     }
   };
 
-  removeFromFavorites = async (req: AuthRequest, res: Response) => {
+  removeFromFavorites = async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const userId = req.user?.userId!;
       const serviceId = parseIdParam(req.params.service_id, 'service_id');
@@ -84,7 +88,7 @@ export class FavoriteController {
       if (error.message === 'Favorite not found') {
         res.status(404).json(errorResponse(404, error.message));
       } else {
-        res.status(400).json(errorResponse(400, error.message));
+        next(error);
       }
     }
   };

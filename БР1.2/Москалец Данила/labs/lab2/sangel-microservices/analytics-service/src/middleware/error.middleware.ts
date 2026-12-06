@@ -1,36 +1,32 @@
 import { Request, Response, NextFunction } from 'express';
-import { errorResponse } from '../common/dto';
 import { ZodError } from 'zod';
+import { isAxiosError } from 'axios';
+import { errorResponse } from '../common/dto';
 
-export function errorHandler(
-  err: Error,
-  req: Request,
-  res: Response,
-  next: NextFunction
-) {
-  console.error('Error:', err);
+export function errorHandler(error: unknown, _req: Request, res: Response, next: NextFunction) {
+  if (res.headersSent) return next(error);
 
-  if (err instanceof ZodError) {
-    const details: Record<string, unknown> = {};
-    err.errors.forEach((e) => {
-      const path = e.path.join('.');
-      details[path] = e.message;
-    });
+  if (error instanceof ZodError) {
+    const details = Object.fromEntries(error.issues.map((issue) => [issue.path.join('.'), issue.message]));
     return res.status(400).json(errorResponse(400, 'Validation failed', details));
   }
 
-  if (err.name === 'QueryFailedError') {
-    const message = err.message;
-    if (message.includes('duplicate key')) {
-      return res.status(409).json(errorResponse(409, 'Duplicate entry', { detail: message }));
+  if (isAxiosError(error)) {
+    const upstreamStatus = error.response?.status;
+    const upstreamError = error.response?.data?.error;
+    if (upstreamStatus && upstreamStatus >= 400 && upstreamStatus < 500 && typeof upstreamError?.message === 'string') {
+      return res.status(upstreamStatus).json(errorResponse(upstreamStatus, upstreamError.message, upstreamError.details));
     }
-    return res.status(400).json(errorResponse(400, 'Database error', { detail: message }));
+    console.error('Upstream error:', error.message);
+    return res.status(502).json(errorResponse(502, 'Upstream service unavailable'));
+  }
+  const status = (error as { statusCode?: number } | null)?.statusCode;
+  if (status && status >= 400 && status < 500 && error instanceof Error) {
+    return res.status(status).json(errorResponse(status, error.message));
   }
 
-  const statusCode = (err as any).statusCode || 500;
-  const message = err.message || 'Internal server error';
-  
-  res.status(statusCode).json(errorResponse(statusCode, message));
+  console.error(error instanceof Error ? error.message : 'Unexpected error');
+  return res.status(500).json(errorResponse(500, 'Internal server error'));
 }
 
 export function notFoundHandler(req: Request, res: Response) {

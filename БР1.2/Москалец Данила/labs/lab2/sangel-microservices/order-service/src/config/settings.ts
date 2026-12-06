@@ -15,9 +15,6 @@ export const settings = {
     name: process.env.DB_NAME || 'order_db',
   },
 
-  jwt: {
-    accessSecret: process.env.JWT_ACCESS_SECRET || 'order-service-secret-key',
-  },
 
   userServiceUrl: process.env.USER_SERVICE_URL || 'http://localhost:8001',
   companyServiceUrl: process.env.COMPANY_SERVICE_URL || 'http://localhost:8002',
