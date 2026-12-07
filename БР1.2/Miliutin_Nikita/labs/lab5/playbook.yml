@@ -1,0 +1,199 @@
+---
+- name: Prepare clean server and deploy restaurant booking API
+  hosts: lab5
+  become: true
+  gather_facts: true
+
+  vars:
+    deploy_root: /opt/br-lab5
+
+  pre_tasks:
+    - name: Require Debian or Ubuntu
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution in ['Debian', 'Ubuntu']
+        fail_msg: This playbook supports Debian and Ubuntu with apt.
+
+  tasks:
+    - name: Install system packages
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - nginx
+          - openssl
+          - python3-apt
+        state: present
+        update_cache: true
+
+    - name: Create directory for apt signing keys
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: '0755'
+
+    - name: Install Docker repository key
+      ansible.builtin.get_url:
+        url: "https://download.docker.com/linux/{{ ansible_distribution | lower }}/gpg"
+        dest: /etc/apt/keyrings/docker.asc
+        mode: '0644'
+
+    - name: Detect apt architecture
+      ansible.builtin.command: dpkg --print-architecture
+      register: apt_arch
+      changed_when: false
+
+    - name: Add Docker apt repository
+      ansible.builtin.apt_repository:
+        repo: "deb [arch={{ apt_arch.stdout }} signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/{{ ansible_distribution | lower }} {{ ansible_distribution_release }} stable"
+        filename: docker
+        state: present
+
+    - name: Install Docker and Compose plugin
+      ansible.builtin.apt:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-buildx-plugin
+          - docker-compose-plugin
+        state: present
+        update_cache: true
+
+    - name: Start Docker
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Create application directories
+      ansible.builtin.file:
+        path: "{{ deploy_root }}/{{ item }}"
+        state: directory
+        mode: '0755'
+      loop:
+        - app
+        - app/src
+        - deploy
+
+    - name: Copy application sources from lab3
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../lab3/src/"
+        dest: "{{ deploy_root }}/app/src/"
+        mode: preserve
+      register: app_sources
+
+    - name: Copy application build files from lab3
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../lab3/{{ item }}"
+        dest: "{{ deploy_root }}/app/{{ item }}"
+        mode: '0644'
+      loop:
+        - package.json
+        - package-lock.json
+        - tsconfig.json
+      register: app_build_files
+
+    - name: Copy Dockerfile and Compose configuration
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/{{ item }}"
+        dest: "{{ deploy_root }}/deploy/{{ item }}"
+        mode: '0644'
+      loop:
+        - Dockerfile
+        - docker-compose.yml
+      register: deploy_files
+
+    - name: Check RabbitMQ environment file
+      ansible.builtin.stat:
+        path: "{{ deploy_root }}/deploy/.env"
+      register: rabbitmq_env
+
+    - name: Create a random RabbitMQ password once
+      ansible.builtin.command: openssl rand -hex 24
+      register: rabbitmq_password
+      when: not rabbitmq_env.stat.exists
+      no_log: true
+
+    - name: Save RabbitMQ password on the server
+      ansible.builtin.copy:
+        dest: "{{ deploy_root }}/deploy/.env"
+        content: "RABBITMQ_PASSWORD={{ rabbitmq_password.stdout }}\n"
+        mode: '0600'
+      when: not rabbitmq_env.stat.exists
+      no_log: true
+
+    - name: Check if application image exists
+      ansible.builtin.command: docker image inspect br-lab5-app:1.0.0
+      register: app_image
+      changed_when: false
+      failed_when: false
+
+    - name: Build application image when sources change
+      ansible.builtin.command:
+        argv:
+          - docker
+          - build
+          - -t
+          - br-lab5-app:1.0.0
+          - -f
+          - "{{ deploy_root }}/deploy/Dockerfile"
+          - "{{ deploy_root }}/app"
+      when: app_sources.changed or app_build_files.changed or deploy_files.results[0].changed or app_image.rc != 0
+
+    - name: Start application services and wait for health checks
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - --project-directory
+          - "{{ deploy_root }}/deploy"
+          - up
+          - -d
+          - --wait
+          - --wait-timeout
+          - '180'
+      register: compose_up
+      changed_when: "'Created' in compose_up.stderr or 'Recreated' in compose_up.stderr or 'Started' in compose_up.stderr"
+
+    - name: Remove default Nginx site on the clean server
+      ansible.builtin.file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+      register: default_site
+
+    - name: Install Nginx reverse proxy site
+      ansible.builtin.template:
+        src: nginx.conf.j2
+        dest: /etc/nginx/sites-available/br-lab5.conf
+        mode: '0644'
+      register: nginx_site
+
+    - name: Enable Nginx reverse proxy site
+      ansible.builtin.file:
+        src: /etc/nginx/sites-available/br-lab5.conf
+        dest: /etc/nginx/sites-enabled/br-lab5.conf
+        state: link
+      register: nginx_link
+
+    - name: Validate Nginx configuration
+      ansible.builtin.command: nginx -t
+      changed_when: false
+
+    - name: Start Nginx
+      ansible.builtin.service:
+        name: nginx
+        state: started
+        enabled: true
+
+    - name: Reload Nginx when its site changes
+      ansible.builtin.command: nginx -s reload
+      when: default_site.changed or nginx_site.changed or nginx_link.changed
+
+    - name: Check public API through local Nginx
+      ansible.builtin.uri:
+        url: http://127.0.0.1/
+        status_code: 200
+        return_content: true
+      register: api_response
+      failed_when: api_response.status != 200 or 'Gateway is running' not in api_response.content
