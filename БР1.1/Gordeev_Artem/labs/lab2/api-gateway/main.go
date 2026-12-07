@@ -113,7 +113,10 @@ func main() {
 	v1.Any("/industries/*filepath", proxyHandler(jobProxy))
 
 	r.GET("/health", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+		c.JSON(http.StatusOK, gin.H{
+			"status":  "ok",
+			"version": "1.0.1",
+		})
 	})
 
 	log.Printf("API Gateway starting on port %s", port)
