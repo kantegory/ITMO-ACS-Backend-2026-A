@@ -43,3 +43,7 @@ git push → ветка hw6 ──▶ GitHub Actions
 
 4. **Проверка:** внести изменение в `labs/lab4` (например, текст в `api-gateway/src/index.ts`), `git push origin hw6`,
    открыть вкладку *Actions* и дождаться зелёных `build` и `deploy`.
+
+## Отчёт
+
+[ДЗ6_Савченко Анастасия_БР1.1.pdf](ДЗ6_Савченко%20Анастасия_БР1.1.pdf)
