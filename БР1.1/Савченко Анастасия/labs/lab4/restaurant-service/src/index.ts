@@ -12,6 +12,8 @@ const app = express()
 app.use(cors())
 app.use(express.json())
 
+app.get("/health", (_req, res) => res.json({ status: "ok" }))
+
 // === CUISINES ===
 app.get("/api/v1/cuisines", async (req: any, res: any) => {
   const data = await AppDataSource.getRepository(Cuisine).find()

@@ -9,6 +9,8 @@ import jwt from "jsonwebtoken"
 const app = express()
 app.use(cors())
 app.use(express.json())
+
+app.get("/health", (_req, res) => res.json({ status: "ok" }))
 const JWT_SECRET = process.env.JWT_SECRET || "secret-key"
 const AUTH_URL = process.env.AUTH_URL || "http://localhost:8001"
 const RESTAURANT_URL = process.env.RESTAURANT_URL || "http://localhost:8002"
