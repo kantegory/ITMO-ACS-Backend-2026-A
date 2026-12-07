@@ -9,7 +9,7 @@ const AUTH = process.env.AUTH_URL || "http://auth:8001"
 const RESTAURANT = process.env.RESTAURANT_URL || "http://restaurant:8002"
 const BOOKING = process.env.BOOKING_URL || "http://booking:8003"
 
-app.get("/health", (_req, res) => res.json({ status: "ok" }))
+app.get("/health", (_req, res) => res.json({ status: "ok", version: "1.1.0" }))
 
 const send = async (req: any, res: any, target: string) => {
   const url = target + req.originalUrl
