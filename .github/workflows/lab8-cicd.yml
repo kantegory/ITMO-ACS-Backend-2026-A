@@ -1,0 +1,65 @@
+name: Recipe API Kubernetes CI/CD
+
+on:
+  push:
+    branches:
+      - feature/lab7
+    paths:
+      - 'БР1.2/Машковцева Марина/labs/lab7/**'
+      - '.github/workflows/lab8-cicd.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: gateway
+            image: gateway
+          - service: user-service
+            image: user
+          - service: recipe-service
+            image: recipe
+          - service: social-service
+            image: social
+
+    defaults:
+      run:
+        working-directory: БР1.2/Машковцева Марина/labs/lab7/microservices-recipe/${{ matrix.service }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build TypeScript
+        run: npm run build
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and publish Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: БР1.2/Машковцева Марина/labs/lab7/microservices-recipe/${{ matrix.service }}
+          platforms: linux/arm64
+          push: true
+          tags: ghcr.io/marinchanka/recipe-k8s-${{ matrix.image }}:${{ github.sha }}
