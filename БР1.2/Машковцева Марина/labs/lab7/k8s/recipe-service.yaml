@@ -1,0 +1,81 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: recipe-service
+  namespace: recipe-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: recipe-service
+  template:
+    metadata:
+      labels:
+        app: recipe-service
+    spec:
+      containers:
+        - name: recipe-service
+          image: docker.io/library/recipe-k8s-recipe:v1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 3002
+          envFrom:
+            - configMapRef:
+                name: recipe-config
+          env:
+            - name: PORT
+              value: "3002"
+            - name: DB_NAME
+              value: "recipe_db"
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: recipe-secret
+                  key: DB_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: recipe-secret
+                  key: DB_PASSWORD
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: recipe-secret
+                  key: JWT_SECRET
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 3002
+            periodSeconds: 5
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3002
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3002
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: recipe-service
+  namespace: recipe-api
+spec:
+  type: ClusterIP
+  selector:
+    app: recipe-service
+  ports:
+    - port: 3002
+      targetPort: 3002
