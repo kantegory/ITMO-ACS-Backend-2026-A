@@ -82,3 +82,8 @@ curl http://<IP>/api/v1/restaurants
 curl -X POST http://<IP>/api/v1/auth/register -H "Content-Type: application/json" \
      -d '{"email":"test@mail.ru","password":"123456","name":"Test","phone_num":"+79990000000"}'
 ```
+
+
+## Отчёт
+
+[ЛР4_Савченко Анастасия_БР1.1.pdf](ЛР4_Савченко%20Анастасия_БР1.1.pdf)
