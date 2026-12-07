@@ -21,7 +21,7 @@ jobs:
           done
 
       - name: Deploy via SSH
-        timeout-minutes: 10
+        timeout-minutes: 15
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.SSH_HOST }}
@@ -31,7 +31,10 @@ jobs:
           script_stop: true
           command_timeout: 20m
           script: |
+            set -e
+
             cd /var/www/apps/carpetshop
+
             echo "Fetching latest changes..."
             git fetch origin hw6
             git checkout -B hw6 FETCH_HEAD
@@ -40,10 +43,32 @@ jobs:
             echo "Building images..."
             docker compose build --build-arg NPM_REGISTRY=https://registry.npmmirror.com/
 
-            echo "Restarting changed containers..."
+            echo "Starting containers..."
             docker compose up -d --remove-orphans
 
-            sleep 5
+            echo "Recreating API Gateway..."
+            docker compose up -d --no-deps --force-recreate api-gateway
+
+            echo "Waiting for services..."
+            sleep 10
+
+            echo "Checking containers..."
             docker compose ps
-            curl -fsS --retry 5 --retry-delay 3 --retry-connrefused http://localhost:8000/health
+
+            echo "Checking health endpoint..."
+            curl -fsS \
+              --retry 10 \
+              --retry-delay 3 \
+              --retry-connrefused \
+              http://localhost:8000/health
+
+            echo ""
+            echo "Checking actual API endpoint..."
+            curl -fsS \
+              --retry 10 \
+              --retry-delay 3 \
+              --retry-connrefused \
+              http://localhost:8000/api/v1/carpets
+
+            echo ""
             echo "Deployment finished successfully!"
