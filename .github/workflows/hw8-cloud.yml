@@ -1,0 +1,54 @@
+name: ДЗ8 · Kubernetes
+on:
+  push:
+    branches: [hw8-cloud]
+    paths:
+      - '.github/workflows/hw8-cloud.yml'
+      - 'БР1.1/Маркозубова Анастасия/homeworks/hw8/*.sh'
+      - 'БР1.1/Маркозубова Анастасия/homeworks/hw6/app/**'
+permissions:
+  contents: read
+concurrency:
+  group: lab7-deploy
+  cancel-in-progress: false
+jobs:
+  ci:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: 'БР1.1/Маркозубова Анастасия/homeworks/hw6/app'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci && npm run build
+  cd:
+    needs: ci
+    if: github.repository == 'mmmilkinnn/ITMO-ACS-Backend-2026-A'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      APP: 'БР1.1/Маркозубова Анастасия/homeworks/hw6/app'
+      HW: 'БР1.1/Маркозубова Анастасия/homeworks/hw8'
+      TARGET_HOST: ${{ secrets.DEPLOY_HOST }}
+      TARGET_USER: ${{ secrets.DEPLOY_USER }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Подготовить SSH
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+      - name: Доставить исходники и обновить кластер
+        shell: bash
+        run: |
+          remote=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ServerAliveInterval=20 "$TARGET_USER@$TARGET_HOST")
+          tar --exclude=.env --exclude=node_modules --exclude=dist -cz -C "$APP" . |
+            "${remote[@]}" "set -eu; mkdir -p ~/backend-kubernetes/releases/$GITHUB_SHA; tar -xz -C ~/backend-kubernetes/releases/$GITHUB_SHA"
+          scp -o BatchMode=yes -o ConnectTimeout=20 "$HW/deploy-release.sh" "$TARGET_USER@$TARGET_HOST:backend-kubernetes/releases/$GITHUB_SHA/"
+          "${remote[@]}" "bash ~/backend-kubernetes/releases/$GITHUB_SHA/deploy-release.sh $GITHUB_SHA"
