@@ -1,0 +1,133 @@
+{{- $secretName := .Values.secretName }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: recipehub-config
+data:
+  HTTP_ADDR: ":8080"
+  EVENTS_EXCHANGE: "recipehub.events"
+  {{- range $name, $service := .Values.services }}
+  {{- if $service.database }}
+  {{ $name | upper | replace "-" "_" }}_URL: "http://{{ $name }}:8080"
+  {{- end }}
+  {{- end }}
+{{- range $name, $service := .Values.services }}
+{{- $image := printf "%s%s:%s" $.Values.imagePrefix $name $.Values.imageTag }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+spec:
+  replicas: {{ if $service.database }}1{{ else }}{{ $service.replicas }}{{ end }}
+  {{- if $service.database }}
+  strategy:
+    type: Recreate
+  {{- end }}
+  selector:
+    matchLabels:
+      app: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app: {{ $name }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      {{- if $service.database }}
+      initContainers:
+        - name: wait-for-dependencies
+          image: {{ $image | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          command:
+            - /bin/bash
+            - -ec
+            - |
+              for endpoint in postgres:5432{{ if $service.broker }} rabbitmq:5672{{ end }}; do
+                  host=${endpoint%:*}
+                  port=${endpoint##*:}
+                  until timeout 2 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$host" "$port"; do
+                      printf 'Waiting for %s\n' "$endpoint"
+                      sleep 2
+                  done
+              done
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+      {{- end }}
+      containers:
+        - name: app
+          image: {{ $image | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: recipehub-config
+          env:
+            {{- $keys := list "JWT_ACCESS_SECRET" "SERVICE_TOKEN" }}
+            {{- if eq $name "identity-service" }}
+            {{- $keys = append $keys "JWT_REFRESH_SECRET" }}
+            {{- end }}
+            {{- if $service.broker }}
+            {{- $keys = append $keys "RABBITMQ_URL" }}
+            {{- end }}
+            {{- range $key := $keys }}
+            - name: {{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: {{ $key }}
+            {{- end }}
+            {{- if $service.database }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: {{ $service.database | upper }}_DATABASE_URL
+            {{- end }}
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          resources:
+            {{- toYaml $.Values.appResources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  selector:
+    app: {{ $name }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+{{- end }}
