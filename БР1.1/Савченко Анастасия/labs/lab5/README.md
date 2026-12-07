@@ -16,6 +16,7 @@ Ansible настраивает чистую виртуальную машину 
 | `roles/nginx` | nginx как обратный прокси на api-gateway |
 | `roles/firewall` | ufw: открыты только 22, 80 и 443 |
 | `roles/app` | копирование кода из `../lab4`, файл `.env`, `docker compose up`, проверка `/health` |
+| `roles/monitoring` | мониторинг из `../lab6` (добавлен в ЛР6) |
 
 ## Запуск
 
