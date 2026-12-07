@@ -1,0 +1,122 @@
+name: RecipeHub CI/CD
+
+on:
+  push:
+    branches: [hw6]
+
+permissions:
+  contents: read
+
+env:
+  LABS_DIR: БР1.2/Гайдук Алина/labs
+  HW6_DIR: БР1.2/Гайдук Алина/homeworks/hw6
+
+jobs:
+  test:
+    name: Test Go and validate Compose
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ env.LABS_DIR }}/lab3/go.mod
+          cache-dependency-path: ${{ env.LABS_DIR }}/lab3/go.sum
+
+      - name: Run Go tests
+        working-directory: ${{ env.LABS_DIR }}/lab3
+        run: go test ./...
+
+      - name: Validate server Compose configuration
+        working-directory: ${{ env.LABS_DIR }}
+        env:
+          POSTGRES_PASSWORD: ci-placeholder
+          RABBITMQ_PASSWORD: ci-placeholder
+          JWT_ACCESS_SECRET: ci-placeholder
+          JWT_REFRESH_SECRET: ci-placeholder
+          SERVICE_TOKEN: ci-placeholder
+        run: |
+          docker compose --env-file /dev/null \
+            -f lab3/docker-compose.yml -f lab4/compose.server.yaml config --quiet
+
+  deploy:
+    name: Deploy release on VPS
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: recipehub-vps
+    concurrency:
+      group: recipehub-vps
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Upload and deploy the tested commit over SSH
+        shell: bash
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_KNOWN_HOSTS: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          branch_head=$(git ls-remote --exit-code origin "$GITHUB_REF" | cut -f1)
+          if [[ "$branch_head" != "$GITHUB_SHA" ]]; then
+            printf 'Skipping %s because %s has advanced to %s\n' "$GITHUB_SHA" "$GITHUB_REF" "$branch_head"
+            exit 0
+          fi
+
+          : "${DEPLOY_HOST:?Set DEPLOY_HOST in recipehub-vps}"
+          : "${DEPLOY_USER:?Set DEPLOY_USER in recipehub-vps}"
+          : "${DEPLOY_KNOWN_HOSTS:?Set DEPLOY_KNOWN_HOSTS in recipehub-vps}"
+          : "${DEPLOY_SSH_KEY:?Set DEPLOY_SSH_KEY in recipehub-vps}"
+
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -f -- "$ssh_dir/deploy_key" "$ssh_dir/known_hosts"; rmdir -- "$ssh_dir"' EXIT
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$ssh_dir/deploy_key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          ssh_options=(
+            -F /dev/null -i "$ssh_dir/deploy_key"
+            -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes
+            -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3
+            -o "UserKnownHostsFile=$ssh_dir/known_hosts" -o GlobalKnownHostsFile=/dev/null
+          )
+          target="$DEPLOY_USER@$DEPLOY_HOST"
+
+          receive_release=$(cat <<'REMOTE'
+          set -eu
+          umask 077
+          release_dir=/opt/recipehub/releases
+          mkdir -p "$release_dir"
+          release_archive="$release_dir/$1.tar.gz"
+          upload=$(mktemp "$release_dir/.upload.XXXXXXXX")
+          trap 'rm -f -- "$upload"' EXIT
+          cat > "$upload"
+          gzip -t -- "$upload"
+          tar -tzf "$upload" lab3/docker-compose.yml lab4/compose.server.yaml > /dev/null
+          mv -fT -- "$upload" "$release_archive"
+          printf 'Staged commit %s at %s\n' "$1" "$release_archive"
+          REMOTE
+          )
+
+          git archive --format=tar.gz "$GITHUB_SHA:$LABS_DIR" \
+            lab3 lab4/compose.server.yaml lab4/nginx/recipehub.conf \
+            ':(glob,exclude)lab3/**/*.pdf' ':(glob,exclude)lab3/**/.env' ':(glob,exclude)lab3/**/.env.*' \
+          | ssh "${ssh_options[@]}" -- "$target" "$(printf 'bash -c %q -- %q' "$receive_release" "$GITHUB_SHA")"
+
+          git show "$GITHUB_SHA:$HW6_DIR/deploy.sh" \
+          | ssh "${ssh_options[@]}" -- "$target" "bash -s -- $GITHUB_SHA"
+
+          for path in /healthz /api/v1/dish-types; do
+            status=$(curl --fail --silent --show-error --output /dev/null \
+              --write-out '%{http_code}' --connect-timeout 5 --max-time 10 --retry 3 \
+              "http://${DEPLOY_HOST}${path}")
+            printf 'GET %s HTTP %s\n' "$path" "$status"
+            test "$status" = 200
+          done
