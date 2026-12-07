@@ -2,41 +2,102 @@ name: Deploy to Yandex Cloud
 
 on:
   push:
-    branches: ["hw6"]
+    branches:
+      - hw6
+
+# Prevent multiple deployments from running simultaneously
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
   deploy:
+    name: Build and Deploy
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
       - name: Deploy via SSH
-        timeout-minutes: 10
-        uses: appleboy/ssh-action@v1.0.3
+        uses: appleboy/ssh-action@v1.2.2
+        timeout-minutes: 25
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           port: 22
-          script_stop: true
+
           command_timeout: 20m
+
           script: |
+            set -Eeuo pipefail
+
             cd /var/www/apps/carpetshop
-            echo "Fetching latest changes..."
+
+            echo "=================================="
+            echo "Starting deployment..."
+            echo "=================================="
+
+            echo "1. Fetching latest changes..."
+
             git fetch origin hw6
-            git checkout -B hw6 FETCH_HEAD
-            git log --oneline -1
+            git checkout -B hw6 origin/hw6
+            git reset --hard origin/hw6
 
-            echo "Building images..."
-            docker compose build --build-arg NPM_REGISTRY=https://registry.npmmirror.com/
+            echo "Latest commit:"
+            git log -1 --oneline
 
-            echo "Restarting changed containers..."
+            echo "2. Validating Docker Compose configuration..."
+
+            docker compose config -q
+
+            echo "3. Building Docker images..."
+
+            docker compose build \
+              --build-arg NPM_REGISTRY=https://registry.npmmirror.com/
+
+            echo "4. Starting all containers..."
+
             docker compose up -d --remove-orphans
-            docker compose restart api-gateway
 
-            sleep 5
+            echo "5. Recreating API Gateway..."
+
+            docker compose up -d \
+              --no-deps \
+              --force-recreate \
+              api-gateway
+
+            echo "6. Waiting for services to become available..."
+
+            sleep 10
+
+            echo "7. Checking container status..."
+
             docker compose ps
-            curl -fsS --retry 10 --retry-delay 3 --retry-connrefused http://localhost:8000/api/v1/carpets
-            echo "Deployment finished successfully!"
+
+            echo "8. Checking API health..."
+
+            if ! curl -fsS \
+              --retry 10 \
+              --retry-delay 3 \
+              --retry-connrefused \
+              --max-time 10 \
+              http://localhost:8000/api/v1/carpets; then
+
+              echo "ERROR: API health check failed!"
+
+              echo "Container status:"
+              docker compose ps -a
+
+              echo "Recent container logs:"
+              docker compose logs --tail=100
+
+              exit 1
+            fi
+
+            echo ""
+            echo "=================================="
+            echo "Deployment completed successfully!"
+            echo "=================================="
