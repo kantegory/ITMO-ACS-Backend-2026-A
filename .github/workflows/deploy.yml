@@ -2,101 +2,48 @@ name: Deploy to Yandex Cloud
 
 on:
   push:
-    branches:
-      - hw6
-
-concurrency:
-  group: production-deploy
-  cancel-in-progress: false
-
-permissions:
-  contents: read
+    branches: ["hw6"]
 
 jobs:
   deploy:
-    name: Build and Deploy
     runs-on: ubuntu-latest
-    timeout-minutes: 30
 
     steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Check SSH reachability (diagnostic)
+        continue-on-error: true
+        run: |
+          for p in 22 2222; do
+            echo "== ssh-keyscan port $p"
+            ssh-keyscan -T 10 -p $p ${{ secrets.SSH_HOST }} 2>&1 | head -n 3
+          done
+
       - name: Deploy via SSH
-        uses: appleboy/ssh-action@v1.2.2
-        timeout-minutes: 25
+        timeout-minutes: 10
+        uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           port: 22
-
+          script_stop: true
           command_timeout: 20m
-
           script: |
-            set -Eeuo pipefail
-
             cd /var/www/apps/carpetshop
-
-            echo "=================================="
-            echo "Starting deployment..."
-            echo "=================================="
-
-            echo "1. Fetching latest changes..."
-
+            echo "Fetching latest changes..."
             git fetch origin hw6
-            git checkout -B hw6 origin/hw6
-            git reset --hard origin/hw6
+            git checkout -B hw6 FETCH_HEAD
+            git log --oneline -1
 
-            echo "Latest commit:"
-            git log -1 --oneline
+            echo "Building images..."
+            docker compose build --build-arg NPM_REGISTRY=https://registry.npmmirror.com/
 
-            echo "2. Validating Docker Compose configuration..."
-
-            docker compose config -q
-
-            echo "3. Building Docker images..."
-
-            docker compose build \
-              --build-arg NPM_REGISTRY=https://registry.npmmirror.com/
-
-            echo "4. Starting all containers..."
-
+            echo "Restarting changed containers..."
             docker compose up -d --remove-orphans
 
-            echo "5. Recreating API Gateway..."
-
-            docker compose up -d \
-              --no-deps \
-              --force-recreate \
-              api-gateway
-
-            echo "6. Waiting for services to become available..."
-
-            sleep 10
-
-            echo "7. Checking container status..."
-
+            sleep 5
             docker compose ps
-
-            echo "8. Checking API health..."
-
-            if ! curl -fsS \
-              --retry 10 \
-              --retry-delay 3 \
-              --retry-connrefused \
-              --max-time 10 \
-              http://localhost:8000/api/v1/carpets; then
-
-              echo "ERROR: API health check failed!"
-
-              echo "Container status:"
-              docker compose ps -a
-
-              echo "Recent container logs:"
-              docker compose logs --tail=100
-
-              exit 1
-            fi
-
-            echo ""
-            echo "=================================="
-            echo "Deployment completed successfully!"
-            echo "=================================="
+            curl -fsS --retry 5 --retry-delay 3 --retry-connrefused http://localhost:8000/health
+            echo "Deployment finished successfully!"
