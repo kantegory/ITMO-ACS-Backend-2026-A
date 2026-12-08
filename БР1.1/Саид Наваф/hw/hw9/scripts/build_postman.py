@@ -200,16 +200,17 @@ categories_folder = folder("Categories", "Справочник категори�
     ),
 ])
 
+VACANCY_BODY_STATIC = dict(VACANCY_BODY, category_id=1)
+
 vacancy_create = item(
     "Создание вакансии", "POST", "/api/v1/vacancies",
     "Доступно только роли `employer` (токен `employerToken`). Поля `title` и `description` обязательны. Созданная вакансия сохраняется в `vacancyId`.",
-    role="employer", body={"title": "x"},
+    role="employer", body=VACANCY_BODY_STATIC,
     tests=status_test(201) + ['pm.collectionVariables.set("vacancyId", pm.response.json().id);'],
     examples=[("vacancies_create_201", "вакансия создана"), ("vacancies_create_400", "не заполнены обязательные поля"),
               ("vacancies_create_400_body", "некорректное тело"), ("vacancies_create_401", "нет токена"),
               ("vacancies_create_403", "роль не подходит")],
 )
-with_raw_body(vacancy_create, vacancy_body_item())
 
 vacancies_folder = folder("Vacancies", "Вакансии работодателей. Чтение публичное, создание только для роли `employer`.", [
     item(
@@ -256,7 +257,7 @@ applications_folder = folder(
         item(
             "Отклик на вакансию", "POST", "/api/v1/applications",
             "Доступно только роли `applicant`. Повторный отклик с тем же резюме на ту же вакансию не создаёт дубликат: запись обновляется, статус снова `pending`, возвращается 201 с прежним `id`. Несуществующая вакансия или резюме даёт 500 с текстом ошибки БД.",
-            role="applicant", body={"vacancy_id": "{{vacancyId}}", "resume_id": "{{resumeId}}"},
+            role="applicant", body={"vacancy_id": 1, "resume_id": 1},
             tests=status_test(201) + ['pm.collectionVariables.set("applicationId", pm.response.json().id);'],
             examples=[("applications_create_201", "отклик создан"), ("applications_create_duplicate", "повторный отклик, запись обновлена"),
                       ("applications_create_400_body", "некорректное тело"), ("applications_create_401", "нет токена"),
@@ -410,7 +411,7 @@ DESCRIPTION = (
 
 collection = {
     "info": {
-        "_postman_id": str(uuid.uuid4()),
+        "_postman_id": "c54eaa4a-c613-472d-8c4b-588f58c42755",
         "name": "Job Search API",
         "description": DESCRIPTION,
         "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
@@ -447,6 +448,36 @@ def unquote_numeric(node):
 
 
 unquote_numeric(collection)
+
+
+E2E_EXAMPLES = {
+    "1. Регистрация работодателя": "register_201",
+    "2. Регистрация соискателя": "register_201",
+    "3. Вход работодателя": "login_200",
+    "4. Вход соискателя": "setup_login_applicant",
+    "5. Категории": "categories_200",
+    "6. Работодатель создаёт вакансию": "vacancies_create_201",
+    "7. Соискатель создаёт резюме": "resumes_create_201",
+    "8. Отклик на вакансию": "applications_create_201",
+    "9. Вакансия видна в списке": "vacancies_list_200",
+    "10. Профиль соискателя": "profile_200",
+    "11. Мои отклики (заглушка)": "applications_list_200",
+    "12. Смена статуса (заглушка)": "applications_status_200",
+}
+
+
+def attach_e2e_examples(node):
+    if isinstance(node, dict):
+        if node.get("name") in E2E_EXAMPLES and "request" in node:
+            node["response"] = [example(E2E_EXAMPLES[node["name"]], "ответ шага сценария")]
+        for value in node.values():
+            attach_e2e_examples(value)
+    elif isinstance(node, list):
+        for value in node:
+            attach_e2e_examples(value)
+
+
+attach_e2e_examples(collection)
 
 
 def environment(name, base):
