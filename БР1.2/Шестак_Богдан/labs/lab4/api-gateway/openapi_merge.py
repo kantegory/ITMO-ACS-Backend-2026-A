@@ -15,9 +15,18 @@ def merge_schemas(base, services):
     for service, document in services.items():
         document = deepcopy(document)
         components = document.get("components", {})
+        security_names = {
+            name: "BearerAuth" if scheme.get("type") == "http" and scheme.get("scheme", "").lower() == "bearer"
+            else f"{service}_{name}"
+            for name, scheme in components.get("securitySchemes", {}).items()
+        }
+
+        def component_name(kind, name):
+            return security_names[name] if kind == "securitySchemes" else f"{service}_{name}"
+
         # Одноимённые модели разных сервисов не должны заменять друг друга.
         refs = {
-            f"#/components/{kind}/{name}": f"#/components/{kind}/{service}_{name}"
+            f"#/components/{kind}/{name}": f"#/components/{kind}/{component_name(kind, name)}"
             for kind, entries in components.items()
             for name in entries
         }
@@ -35,7 +44,7 @@ def merge_schemas(base, services):
                     rewritten[key] = {name: refs.get(ref, ref) for name, ref in item.items()}
                 elif key == "security":
                     rewritten[key] = [
-                        {f"{service}_{name}": scopes for name, scopes in requirement.items()}
+                        {security_names[name]: scopes for name, scopes in requirement.items()}
                         for requirement in item
                     ]
                 else:
@@ -46,7 +55,13 @@ def merge_schemas(base, services):
         for kind, entries in document.get("components", {}).items():
             target = result["components"].setdefault(kind, {})
             for name, value in entries.items():
-                target[f"{service}_{name}"] = value
+                merged_name = component_name(kind, name)
+                if kind == "securitySchemes" and merged_name == "BearerAuth":
+                    value = {
+                        "type": "http", "scheme": "bearer", "bearerFormat": "JWT",
+                        "description": "Введите access_token из ответа регистрации или входа без префикса Bearer. Один токен используется всеми сервисами.",
+                    }
+                target[merged_name] = value
 
         for path, item in document.get("paths", {}).items():
             if path == "/health" or "internal" in path.strip("/").split("/"):
