@@ -45,7 +45,11 @@ def health():
     return {"status": "ok", "service": "api-gateway"}
 
 
-@app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+@app.get("/{path:path}", operation_id="proxy_get")
+@app.post("/{path:path}", operation_id="proxy_post")
+@app.put("/{path:path}", operation_id="proxy_put")
+@app.patch("/{path:path}", operation_id="proxy_patch")
+@app.delete("/{path:path}", operation_id="proxy_delete")
 async def proxy(path: str, request: Request):
     target_url = resolve("/" + path)
     body = await request.body()
