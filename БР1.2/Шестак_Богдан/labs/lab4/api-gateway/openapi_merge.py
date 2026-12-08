@@ -24,7 +24,6 @@ def merge_schemas(base, services):
         def component_name(kind, name):
             return security_names[name] if kind == "securitySchemes" else f"{service}_{name}"
 
-        # Одноимённые модели разных сервисов не должны заменять друг друга.
         refs = {
             f"#/components/{kind}/{name}": f"#/components/{kind}/{component_name(kind, name)}"
             for kind, entries in components.items()
@@ -59,7 +58,7 @@ def merge_schemas(base, services):
                 if kind == "securitySchemes" and merged_name == "BearerAuth":
                     value = {
                         "type": "http", "scheme": "bearer", "bearerFormat": "JWT",
-                        "description": "Введите access_token из ответа регистрации или входа без префикса Bearer. Один токен используется всеми сервисами.",
+                        "description": "Введите access_token",
                     }
                 target[merged_name] = value
 
