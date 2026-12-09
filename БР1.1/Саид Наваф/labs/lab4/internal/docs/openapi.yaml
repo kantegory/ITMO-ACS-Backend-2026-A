@@ -1,0 +1,858 @@
+openapi: 3.1.0
+info:
+  title: Job Search API
+  version: 1.0.0
+  summary: REST API сервиса поиска работы
+  description: |
+    Сервис поиска работы: регистрация работодателей и соискателей, публикация вакансий и резюме, отклики на вакансии.
+
+    Спецификация описывает фактическое поведение реализованного сервиса (Go, PostgreSQL), развёрнутого в ЛР4 и ЛР7.
+
+    **Аутентификация.** Токен JWT (HS256, срок действия 24 часа) выдаётся при регистрации и входе и передаётся в заголовке `Authorization: Bearer <token>`.
+
+    **Формат ошибок.** Единого формата ошибок в сервисе нет. Обработчики регистрации и входа возвращают простой текст (`Invalid request`). Остальные обработчики и проверка токена возвращают текст, содержащий JSON вида `{"error":"Forbidden"}`, с заголовком `Content-Type: text/plain; charset=utf-8`.
+
+    **Заглушки.** Методы `GET /api/v1/applications`, `GET /api/v1/employer/applications` и `PATCH /api/v1/applications/{id}/status` в текущей реализации возвращают фиксированный ответ и не работают с базой данных. Это отмечено в описании каждого метода.
+  contact:
+    name: Саид Наваф, БР1.1
+  license:
+    name: Учебный проект
+    url: https://github.com/NNaafff1/ITMO-ACS-Backend-2026-A
+servers:
+  - url: /
+    description: Текущий хост (при открытии страницы /api-docs)
+  - url: http://localhost:8080
+    description: Локальный запуск через docker compose
+  - url: http://jobsearch.localtest.me:8081
+    description: Кластер k3d
+tags:
+  - name: Auth
+    description: Регистрация и вход
+  - name: Categories
+    description: Справочник категорий вакансий
+  - name: Vacancies
+    description: Вакансии работодателей
+  - name: Resumes
+    description: Резюме соискателей
+  - name: Applications
+    description: Отклики на вакансии
+  - name: Profile
+    description: Профиль текущего пользователя
+paths:
+  /api/v1/auth/register:
+    post:
+      tags: [Auth]
+      operationId: register
+      summary: Регистрация пользователя
+      description: Создаёт пользователя с ролью `applicant` или `employer` и сразу возвращает токен.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            example:
+              email: employer@example.com
+              password: StrongPass123
+              phone: '+79990000000'
+              role: employer
+      responses:
+        '201':
+          description: Пользователь создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
+          description: Тело запроса не является корректным JSON или роль не равна `applicant` либо `employer`
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/PlainTextError'
+              examples:
+                invalidBody:
+                  summary: Некорректное тело
+                  value: Invalid request
+                invalidRole:
+                  summary: Недопустимая роль
+                  value: Role must be applicant or employer
+        '409':
+          description: Пользователь с таким email уже существует
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/PlainTextError'
+              example: User already exists
+        '500':
+          description: Внутренняя ошибка сервера
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/PlainTextError'
+              example: Failed to create user
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: Вход в систему
+      description: Проверяет email и пароль и возвращает токен.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              email: employer@example.com
+              password: StrongPass123
+      responses:
+        '200':
+          description: Вход выполнен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
+          description: Тело запроса не является корректным JSON
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/PlainTextError'
+              example: Invalid request
+        '401':
+          description: Неверный email или пароль
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/PlainTextError'
+              example: Invalid email or password
+        '500':
+          description: Внутренняя ошибка сервера
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/PlainTextError'
+              example: Internal server error
+  /api/v1/categories:
+    get:
+      tags: [Categories]
+      operationId: listCategories
+      summary: Список категорий
+      description: Публичный справочник категорий вакансий.
+      security: []
+      responses:
+        '200':
+          description: Список категорий
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Category'
+              example:
+                - id: 1
+                  name: Информационные технологии
+                  slug: it
+                - id: 2
+                  name: Маркетинг и реклама
+                  slug: marketing
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/vacancies:
+    get:
+      tags: [Vacancies]
+      operationId: listVacancies
+      summary: Список вакансий
+      description: Публичный список вакансий с постраничной выдачей. Некорректные значения `limit` и `offset` игнорируются, применяются значения по умолчанию.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Список вакансий (пустой массив, если вакансий нет)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Vacancy'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [Vacancies]
+      operationId: createVacancy
+      summary: Создание вакансии
+      description: Доступно только роли `employer`. Профиль работодателя создаётся автоматически при первой вакансии. Поля `id`, `employer_id`, `is_active` и `created_at` из запроса игнорируются.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VacancyInput'
+            example:
+              category_id: 1
+              title: Backend-разработчик (Go)
+              description: Разработка REST API сервиса поиска работы
+              requirements: Go, PostgreSQL, Docker
+              working_conditions: Гибрид, ДМС
+              salary_min: 200000
+              salary_max: 300000
+              experience_required: 3
+              city: Санкт-Петербург
+              address: Кронверкский пр., 49
+      responses:
+        '201':
+          description: Вакансия создана
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Vacancy'
+        '400':
+          description: Некорректное тело запроса или не заполнены `title` и `description`
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/JsonTextError'
+              examples:
+                invalidBody:
+                  summary: Некорректное тело
+                  value: '{"error":"Invalid request"}'
+                missingFields:
+                  summary: Не заполнены обязательные поля
+                  value: '{"error":"Title and description are required"}'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/vacancies/{id}:
+    get:
+      tags: [Vacancies]
+      operationId: getVacancy
+      summary: Вакансия по идентификатору
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/VacancyId'
+      responses:
+        '200':
+          description: Вакансия
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Vacancy'
+        '400':
+          description: Идентификатор не является числом
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/JsonTextError'
+              example: '{"error":"Invalid vacancy ID"}'
+        '404':
+          description: Вакансия не найдена
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/JsonTextError'
+              example: '{"error":"Vacancy not found"}'
+  /api/v1/resumes:
+    get:
+      tags: [Resumes]
+      operationId: listResumes
+      summary: Список резюме
+      description: Список резюме с постраничной выдачей. Метод публичный, токен не требуется.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Список резюме (пустой массив, если резюме нет)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Resume'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [Resumes]
+      operationId: createResume
+      summary: Создание резюме
+      description: Доступно только роли `applicant`. Профиль соискателя создаётся автоматически при первом резюме. Поля `id`, `applicant_id`, `is_active` и `created_at` из запроса игнорируются.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResumeInput'
+            example:
+              desired_position: Go-разработчик
+              expected_salary: 250000
+              experience: 3
+              about: Пишу backend-сервисы на Go и PostgreSQL
+      responses:
+        '201':
+          description: Резюме создано
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Resume'
+        '400':
+          description: Некорректное тело запроса или не заполнено `desired_position`
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/JsonTextError'
+              examples:
+                invalidBody:
+                  summary: Некорректное тело
+                  value: '{"error":"Invalid request"}'
+                missingPosition:
+                  summary: Не заполнена желаемая должность
+                  value: '{"error":"Desired position is required"}'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/resumes/{id}:
+    get:
+      tags: [Resumes]
+      operationId: getResume
+      summary: Резюме по идентификатору
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/ResumeId'
+      responses:
+        '200':
+          description: Резюме
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Resume'
+        '400':
+          description: Идентификатор не является числом
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/JsonTextError'
+              example: '{"error":"Invalid resume ID"}'
+        '404':
+          description: Резюме не найдено
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/JsonTextError'
+              example: '{"error":"Resume not found"}'
+  /api/v1/applications:
+    post:
+      tags: [Applications]
+      operationId: createApplication
+      summary: Отклик на вакансию
+      description: Доступно только роли `applicant`. Статус нового отклика всегда `pending`. Принадлежность резюме пользователю не проверяется. Повторный отклик с тем же резюме на ту же вакансию не создаёт дубликат, существующая запись обновляется (статус снова `pending`, дата отклика обновляется), метод возвращает её с кодом 201 и прежним `id`. Несуществующая вакансия или резюме приводит к ошибке записи в базу данных и возвращается как 500.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplicationInput'
+            example:
+              vacancy_id: 1
+              resume_id: 1
+      responses:
+        '201':
+          description: Отклик создан или обновлён
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Application'
+        '400':
+          description: Тело запроса не является корректным JSON
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/JsonTextError'
+              example: '{"error":"Invalid request"}'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          description: Ошибка записи в базу данных, например несуществующая вакансия или резюме (нарушение внешнего ключа). В теле возвращается текст ошибки базы данных, он не является корректным JSON, так как кавычки внутри строки не экранированы
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/JsonTextError'
+              example: '{"error":"ERROR: insert or update on table "applications" violates foreign key constraint "applications_vacancy_id_fkey" (SQLSTATE 23503)"}'
+    get:
+      tags: [Applications]
+      operationId: listMyApplications
+      summary: Мои отклики (заглушка)
+      description: Заглушка. В текущей реализации метод проверяет токен и всегда возвращает пустой массив, данные из базы не читаются.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Всегда пустой массив
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 0
+                items:
+                  $ref: '#/components/schemas/Application'
+              example: []
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/employer/applications:
+    get:
+      tags: [Applications]
+      operationId: listEmployerApplications
+      summary: Отклики на вакансии работодателя (заглушка)
+      description: Заглушка. В текущей реализации метод проверяет токен и всегда возвращает пустой массив, роль и данные из базы не проверяются.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Всегда пустой массив
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 0
+                items:
+                  $ref: '#/components/schemas/Application'
+              example: []
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/applications/{id}/status:
+    patch:
+      tags: [Applications]
+      operationId: updateApplicationStatus
+      summary: Изменение статуса отклика (заглушка)
+      description: Заглушка. В текущей реализации метод проверяет токен, не читает тело запроса, не изменяет статус в базе и всегда возвращает `{"status":"updated"}`. Допустимые статусы в базе данных — `pending`, `reviewed`, `accepted`, `rejected`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ApplicationId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplicationStatusUpdate'
+            example:
+              status: accepted
+      responses:
+        '200':
+          description: Фиксированный ответ заглушки
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: updated
+              example:
+                status: updated
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/profile:
+    get:
+      tags: [Profile]
+      operationId: getProfile
+      summary: Профиль текущего пользователя
+      description: Возвращает данные пользователя, найденного по email из токена.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Профиль пользователя
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Пользователь из токена не найден
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/JsonTextError'
+              example: '{"error":"User not found"}'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Токен из ответов `/api/v1/auth/register` и `/api/v1/auth/login`
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Максимальное число записей в ответе
+      schema:
+        type: integer
+        minimum: 1
+        default: 20
+    Offset:
+      name: offset
+      in: query
+      required: false
+      description: Сколько записей пропустить
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    VacancyId:
+      name: id
+      in: path
+      required: true
+      description: Идентификатор вакансии
+      schema:
+        type: integer
+        examples: [1]
+    ResumeId:
+      name: id
+      in: path
+      required: true
+      description: Идентификатор резюме
+      schema:
+        type: integer
+        examples: [1]
+    ApplicationId:
+      name: id
+      in: path
+      required: true
+      description: Идентификатор отклика
+      schema:
+        type: integer
+        examples: [1]
+  responses:
+    Unauthorized:
+      description: Токен не передан, передан в неверном формате, недействителен или просрочен
+      content:
+        text/plain:
+          schema:
+            $ref: '#/components/schemas/JsonTextError'
+          examples:
+            noHeader:
+              summary: Нет заголовка Authorization
+              value: '{"error":"Authorization header is required"}'
+            badFormat:
+              summary: Нет префикса Bearer
+              value: '{"error":"Invalid authorization format"}'
+            badToken:
+              summary: Недействительный или просроченный токен
+              value: '{"error":"Invalid or expired token"}'
+    Forbidden:
+      description: Роль пользователя не подходит для операции
+      content:
+        text/plain:
+          schema:
+            $ref: '#/components/schemas/JsonTextError'
+          example: '{"error":"Forbidden"}'
+    InternalError:
+      description: Внутренняя ошибка сервера
+      content:
+        text/plain:
+          schema:
+            $ref: '#/components/schemas/JsonTextError'
+          example: '{"error":"Failed to fetch vacancies"}'
+  schemas:
+    PlainTextError:
+      type: string
+      description: Текст ошибки без JSON (обработчики регистрации и входа)
+    JsonTextError:
+      type: string
+      description: Строка с JSON вида `{"error":"сообщение"}`, отдаётся с заголовком `Content-Type text/plain`
+    RegisterRequest:
+      type: object
+      required: [email, password, role]
+      properties:
+        email:
+          type: string
+          format: email
+          examples: [employer@example.com]
+        password:
+          type: string
+          format: password
+          description: Пароль. Минимальная длина на сервере не проверяется
+          examples: [StrongPass123]
+        phone:
+          type: string
+          examples: ['+79990000000']
+        role:
+          type: string
+          enum: [applicant, employer]
+          examples: [employer]
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          examples: [employer@example.com]
+        password:
+          type: string
+          format: password
+          examples: [StrongPass123]
+    User:
+      type: object
+      required: [id, email, role, registered_at]
+      properties:
+        id:
+          type: integer
+          examples: [1]
+        email:
+          type: string
+          format: email
+          examples: [employer@example.com]
+        phone:
+          type: string
+          description: Отсутствует в ответе, если не указан
+          examples: ['+79990000000']
+        role:
+          type: string
+          enum: [applicant, employer]
+          examples: [employer]
+        registered_at:
+          type: string
+          format: date-time
+          examples: ['2026-12-03T10:15:30Z']
+    AuthResponse:
+      type: object
+      required: [token, user]
+      properties:
+        token:
+          type: string
+          description: Токен JWT (HS256) со сроком действия 24 часа; в полезной нагрузке `user_id`, `email`, `role`, `exp`
+          examples: [eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoxfQ.signature]
+        user:
+          $ref: '#/components/schemas/User'
+    Profile:
+      type: object
+      required: [id, email, phone, role, registered_at]
+      properties:
+        id:
+          type: integer
+          examples: [1]
+        email:
+          type: string
+          format: email
+          examples: [employer@example.com]
+        phone:
+          type: string
+          description: Пустая строка, если телефон не указан
+          examples: ['+79990000000']
+        role:
+          type: string
+          enum: [applicant, employer]
+          examples: [employer]
+        registered_at:
+          type: string
+          format: date-time
+          examples: ['2026-12-03T10:15:30Z']
+    Category:
+      type: object
+      required: [id, name, slug]
+      properties:
+        id:
+          type: integer
+          examples: [1]
+        name:
+          type: string
+          examples: [Информационные технологии]
+        slug:
+          type: string
+          examples: [it]
+    VacancyInput:
+      type: object
+      required: [title, description]
+      properties:
+        category_id:
+          type: integer
+          description: Идентификатор категории из `/api/v1/categories`
+          examples: [1]
+        title:
+          type: string
+          examples: [Backend-разработчик (Go)]
+        description:
+          type: string
+          examples: [Разработка REST API сервиса поиска работы]
+        requirements:
+          type: string
+          examples: ['Go, PostgreSQL, Docker']
+        working_conditions:
+          type: string
+          examples: ['Гибрид, ДМС']
+        salary_min:
+          type: integer
+          examples: [200000]
+        salary_max:
+          type: integer
+          examples: [300000]
+        experience_required:
+          type: integer
+          description: Требуемый опыт, лет
+          examples: [3]
+        city:
+          type: string
+          examples: [Санкт-Петербург]
+        address:
+          type: string
+          examples: ['Кронверкский пр., 49']
+    Vacancy:
+      type: object
+      required: [id, employer_id, title, description, is_active, created_at]
+      description: Необязательные поля отсутствуют в ответе, если их значение пустое или равно нулю
+      properties:
+        id:
+          type: integer
+          examples: [1]
+        employer_id:
+          type: integer
+          description: Идентификатор профиля работодателя, а не пользователя
+          examples: [1]
+        category_id:
+          type: integer
+          examples: [1]
+        title:
+          type: string
+          examples: [Backend-разработчик (Go)]
+        description:
+          type: string
+          examples: [Разработка REST API сервиса поиска работы]
+        requirements:
+          type: string
+          examples: ['Go, PostgreSQL, Docker']
+        working_conditions:
+          type: string
+          examples: ['Гибрид, ДМС']
+        salary_min:
+          type: integer
+          examples: [200000]
+        salary_max:
+          type: integer
+          examples: [300000]
+        experience_required:
+          type: integer
+          examples: [3]
+        city:
+          type: string
+          examples: [Санкт-Петербург]
+        address:
+          type: string
+          examples: ['Кронверкский пр., 49']
+        is_active:
+          type: boolean
+          examples: [true]
+        created_at:
+          type: string
+          format: date-time
+          examples: ['2026-12-03T10:20:00Z']
+    ResumeInput:
+      type: object
+      required: [desired_position]
+      properties:
+        desired_position:
+          type: string
+          examples: [Go-разработчик]
+        expected_salary:
+          type: integer
+          examples: [250000]
+        experience:
+          type: integer
+          description: Опыт работы, лет
+          examples: [3]
+        about:
+          type: string
+          examples: [Пишу backend-сервисы на Go и PostgreSQL]
+    Resume:
+      type: object
+      required: [id, applicant_id, desired_position, is_active, created_at]
+      description: Необязательные поля отсутствуют в ответе, если их значение пустое или равно нулю
+      properties:
+        id:
+          type: integer
+          examples: [1]
+        applicant_id:
+          type: integer
+          description: Идентификатор профиля соискателя, а не пользователя
+          examples: [1]
+        desired_position:
+          type: string
+          examples: [Go-разработчик]
+        expected_salary:
+          type: integer
+          examples: [250000]
+        experience:
+          type: integer
+          examples: [3]
+        about:
+          type: string
+          examples: [Пишу backend-сервисы на Go и PostgreSQL]
+        is_active:
+          type: boolean
+          examples: [true]
+        created_at:
+          type: string
+          format: date-time
+          examples: ['2026-12-03T10:25:00Z']
+    ApplicationInput:
+      type: object
+      required: [vacancy_id, resume_id]
+      properties:
+        vacancy_id:
+          type: integer
+          examples: [1]
+        resume_id:
+          type: integer
+          examples: [1]
+    Application:
+      type: object
+      required: [id, vacancy_id, resume_id, status, applied_at]
+      properties:
+        id:
+          type: integer
+          examples: [1]
+        vacancy_id:
+          type: integer
+          examples: [1]
+        resume_id:
+          type: integer
+          examples: [1]
+        status:
+          type: string
+          enum: [pending, reviewed, accepted, rejected]
+          examples: [pending]
+        applied_at:
+          type: string
+          format: date-time
+          examples: ['2026-12-03T10:30:00Z']
+    ApplicationStatusUpdate:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [pending, reviewed, accepted, rejected]
+          examples: [accepted]
