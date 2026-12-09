@@ -10,7 +10,7 @@
 
 ```sh
 sudo apt-get update
-sudo apt-get -o DPkg::Lock::Timeout=300 install -y docker.io docker-compose-v2 nginx openssl
+sudo apt-get -o DPkg::Lock::Timeout=300 install -y docker.io docker-buildx docker-compose-v2 nginx openssl
 sudo systemctl enable --now docker nginx
 cd ~/itmo-lab4
 test -f .env || ./init-env.sh
@@ -58,5 +58,7 @@ curl -i http://127.0.0.1:8000/health
 sudo tail -30 /var/log/nginx/recipes.error.log
 sudo docker compose logs --tail=30 api-gateway
 ```
+
+Если на Mac VPN мешает доступу к стенду, для проверки через Wi-Fi можно выполнить LAB_INTERFACE=en0 python3 check_public.py http://90.156.214.237.
 
 Если /health отвечает, а регистрация не проходит, посмотреть состояние auth-service и auth-db. Gateway обслуживает свой /health самостоятельно. Полный сценарий дополнительно проверяет три сервиса и их базы.

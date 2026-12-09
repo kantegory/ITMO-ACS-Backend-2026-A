@@ -38,7 +38,8 @@ token=json.loads(request('POST','/api/v1/auth/login',200,user))['accessToken']
 recipe={'title':'Учебные блины','description':'Тест ЛР4','categoryId':1,'difficultyId':1,'cookingTimeMinutes':15,'servings':2,'ingredients':[{'ingredientId':1,'quantity':100,'unit':'г'}],'steps':[{'stepNumber':1,'description':'Смешать ингредиенты.'}],'media':[]}
 rid=int(json.loads(request('POST','/api/v1/recipes',201,recipe,True))['id'])
 path=f'/api/v1/recipes/{rid}'
-assert json.loads(request('GET',path,200))['title']==recipe['title']
+request('GET',path,401)
+assert json.loads(request('GET',path,200,authenticated=True))['title']==recipe['title']
 request('POST',path+'/like',201,{},True)
 request('DELETE',path,204,authenticated=True)
-request('GET',path,404)
+request('GET',path,404,authenticated=True)
