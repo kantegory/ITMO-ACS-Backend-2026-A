@@ -1,0 +1,32 @@
+name: Deploy ITMO backend
+on:
+  push:
+    branches: [hw6-autodeploy]
+permissions: {}
+concurrency:
+  group: itmo-hw6-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.repository == 'anotherash/study-backend'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Deploy pushed commit over SSH
+        env:
+          DEPLOY_KEY: ${{ secrets.HW6_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$ssh_dir/key"
+          unset DEPLOY_KEY
+          printf '%s\n' '90.156.214.237 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID1qOc3iOTitisnQz9AihIbDFN2J8NBEqaXKwYpccjob' > "$ssh_dir/hosts"
+          ssh -T -i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/hosts" \
+            -o ConnectTimeout=20 ubuntu@90.156.214.237 "$GITHUB_SHA"
+      - name: Verify the public revision
+        run: |
+          curl -fsS --max-time 15 http://90.156.214.237/health |
+            python3 -c 'import json,os,sys; p=json.load(sys.stdin); sys.exit(p.get("revision") != os.environ["GITHUB_SHA"] or p.get("status") != "ok")'

@@ -69,7 +69,7 @@ const proxyTo =
     });
 
 app.get('/health', (_request, response) => {
-    response.json({ service: 'api-gateway', status: 'ok' });
+    response.json({ service: 'api-gateway', status: 'ok', revision: process.env.DEPLOY_REVISION });
 });
 
 app.use(`${SETTINGS.APP_API_PREFIX}/auth`, proxyTo(SETTINGS.AUTH_SERVICE_URL));
