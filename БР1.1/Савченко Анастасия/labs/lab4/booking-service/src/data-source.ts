@@ -11,7 +11,7 @@ export const AppDataSource = new DataSource({
   username: process.env.DB_USER || "postgres",
   password: process.env.DB_PASS || "postgres",
   database: process.env.DB_NAME || "booking_db",
-  ssl: process.env.DB_SSL_CA ? { ca: readFileSync(process.env.DB_SSL_CA, "utf-8") } : false,
+  ssl: process.env.DB_CA_FILE ? { ca: readFileSync(process.env.DB_CA_FILE, "utf-8") } : false,
   synchronize: true,
   entities: [Booking, Review]
 })
