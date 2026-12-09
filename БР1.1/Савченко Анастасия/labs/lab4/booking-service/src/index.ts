@@ -10,7 +10,15 @@ const app = express()
 app.use(cors())
 app.use(express.json())
 
-app.get("/health", (_req, res) => res.json({ status: "ok" }))
+app.get("/healthz", (_req, res) => res.json({ status: "ok" }))
+app.get("/health", async (_req, res) => {
+  try {
+    await AppDataSource.query("SELECT 1")
+    res.json({ status: "ok" })
+  } catch {
+    res.status(503).json({ status: "db unavailable" })
+  }
+})
 const JWT_SECRET = process.env.JWT_SECRET || "secret-key"
 const AUTH_URL = process.env.AUTH_URL || "http://localhost:8001"
 const RESTAURANT_URL = process.env.RESTAURANT_URL || "http://localhost:8002"
@@ -25,20 +33,19 @@ const auth = (req: any, res: any, next: any) => {
 }
 
 // проверка через другие сервисы
-const checkUser = async (user_id: number) => {
-  const res = await fetch(`${AUTH_URL}/api/internal/users/${user_id}/exists`)
-  return res.json()
+const call = async (url: string) => {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(3000) })
+    return await res.json()
+  } catch {
+    return null
+  }
 }
 
-const checkRestaurant = async (restaurant_id: number) => {
-  const res = await fetch(`${RESTAURANT_URL}/api/internal/restaurants/${restaurant_id}/exists`)
-  return res.json()
-}
-
-const checkTable = async (table_id: number, restaurant_id: number) => {
-  const res = await fetch(`${RESTAURANT_URL}/api/internal/tables/${table_id}/exists?restaurant_id=${restaurant_id}`)
-  return res.json()
-}
+const checkUser = (user_id: number) => call(`${AUTH_URL}/api/internal/users/${user_id}/exists`)
+const checkRestaurant = (restaurant_id: number) => call(`${RESTAURANT_URL}/api/internal/restaurants/${restaurant_id}/exists`)
+const checkTable = (table_id: number, restaurant_id: number) => call(`${RESTAURANT_URL}/api/internal/tables/${table_id}/exists?restaurant_id=${restaurant_id}`)
+const unavailable = (res: any) => res.status(503).json({ error: { code: "SERVICE_UNAVAILABLE", message: "сервис ресторанов недоступен", status: 503 } })
 
 // === RESERVATIONS ===
 app.get("/api/v1/reservations", auth, async (req: any, res: any) => {
@@ -50,9 +57,11 @@ app.post("/api/v1/reservations", auth, async (req: any, res: any) => {
   const { restaurant_id, table_id, reservation_date, reservation_start, reservation_end, guest_count, notes } = req.body
 
   const restaurantCheck = await checkRestaurant(Number(restaurant_id))
+  if (!restaurantCheck) return unavailable(res)
   if (!restaurantCheck.exists) return res.status(404).json({ error: { code: "NOT_FOUND", message: "ресторан не найден", status: 404 } })
 
   const tableCheck = await checkTable(Number(table_id), Number(restaurant_id))
+  if (!tableCheck) return unavailable(res)
   if (!tableCheck.exists) return res.status(404).json({ error: { code: "NOT_FOUND", message: "столик не найден", status: 404 } })
 
   const conflict = await AppDataSource.getRepository(Booking).createQueryBuilder("b")
@@ -83,6 +92,7 @@ app.get("/api/v1/restaurants/:restaurant_id/reviews", async (req: any, res: any)
 
 app.post("/api/v1/restaurants/:restaurant_id/reviews", auth, async (req: any, res: any) => {
   const restaurantCheck = await checkRestaurant(Number(req.params.restaurant_id))
+  if (!restaurantCheck) return unavailable(res)
   if (!restaurantCheck.exists) return res.status(404).json({ error: { code: "NOT_FOUND", message: "ресторан не найден", status: 404 } })
 
   const r = AppDataSource.getRepository(Review).create({ user_id: req.user.user_id, restaurant_id: Number(req.params.restaurant_id), score: Number(req.body.score), comment: req.body.comment })
