@@ -38,6 +38,7 @@ app.use("/api/v1/cuisines", (req, res) => send(req, res, RESTAURANT))
 app.use("/api/v1/dishes", (req, res) => send(req, res, RESTAURANT))
 app.use("/api/v1/photos", (req, res) => send(req, res, RESTAURANT))
 app.use("/api/v1/reservations", (req, res) => send(req, res, BOOKING))
+app.use("/api/v1/reviews", (req, res) => send(req, res, BOOKING))
 app.use("/api/v1/restaurants", (req, res) => {
   if (req.path.includes("/reviews")) return send(req, res, BOOKING)
   return send(req, res, RESTAURANT)
