@@ -92,6 +92,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
+      max-parallel: 1
       matrix:
         service: ${{ fromJSON(needs.changes.outputs.services) }}
     steps:
@@ -132,10 +133,13 @@ jobs:
           kubectl -n $NAMESPACE get deployments
 
       - name: Обновление образов
+        env:
+          MSG: ${{ github.event.head_commit.message || 'manual' }}
         run: |
+          cause="${GITHUB_SHA::7} $(printf '%s' "$MSG" | head -n1)"
           for s in $(echo '${{ needs.changes.outputs.services }}' | tr -d '[]"' | tr ',' ' '); do
             kubectl -n $NAMESPACE set image deployment/$s $s=$REGISTRY/$s:${GITHUB_SHA::7}
-            kubectl -n $NAMESPACE annotate deployment/$s kubernetes.io/change-cause="${GITHUB_SHA::7} ${{ github.event.head_commit.message || 'manual' }}" --overwrite
+            kubectl -n $NAMESPACE annotate deployment/$s kubernetes.io/change-cause="$cause" --overwrite
           done
 
       - name: Ожидание раскатки
