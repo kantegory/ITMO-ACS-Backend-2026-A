@@ -1,0 +1,158 @@
+name: Cloud deploy
+
+on:
+  push:
+    branches: [hw8]
+    paths:
+      - "БР1.1/Савченко Анастасия/labs/lab4/**"
+      - "БР1.1/Савченко Анастасия/labs/lab7/k8s/**"
+      - ".github/workflows/cloud-deploy.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: cloud-deploy
+  cancel-in-progress: false
+
+env:
+  APP_SRC: "БР1.1/Савченко Анастасия/labs/lab4"
+  K8S_DIR: "БР1.1/Савченко Анастасия/labs/lab7/k8s"
+  NAMESPACE: restaurant-booking
+  REGISTRY: cr.yandex/${{ vars.REGISTRY_ID }}
+
+jobs:
+  changes:
+    name: Изменённые сервисы
+    runs-on: ubuntu-24.04
+    outputs:
+      services: ${{ steps.pick.outputs.services }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            gateway: "БР1.1/Савченко Анастасия/labs/lab4/api-gateway/**"
+            auth: "БР1.1/Савченко Анастасия/labs/lab4/auth-service/**"
+            restaurant: "БР1.1/Савченко Анастасия/labs/lab4/restaurant-service/**"
+            booking: "БР1.1/Савченко Анастасия/labs/lab4/booking-service/**"
+            all:
+              - "БР1.1/Савченко Анастасия/labs/lab7/k8s/**"
+              - ".github/workflows/cloud-deploy.yml"
+
+      - name: Список сервисов для сборки
+        id: pick
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ steps.filter.outputs.all }}" = "true" ]; then
+            echo 'services=["gateway","auth","restaurant","booking"]' >> "$GITHUB_OUTPUT"
+          else
+            echo "services=$(echo '${{ steps.filter.outputs.changes }}' | jq -c 'map(select(. != "all"))')" >> "$GITHUB_OUTPUT"
+          fi
+          cat "$GITHUB_OUTPUT"
+
+  test:
+    name: Интеграционный тест
+    needs: changes
+    if: needs.changes.outputs.services != '[]'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Запуск стека в docker compose
+        working-directory: ${{ env.APP_SRC }}
+        run: |
+          printf 'DB_PASS=ci\nJWT_SECRET=ci\n' > .env
+          docker compose up -d --build
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:3000/health && break
+            sleep 2
+          done
+
+      - name: Сценарий регистрации и входа
+        run: |
+          U=http://127.0.0.1:3000/api/v1
+          curl -fsS -X POST $U/auth/register -H 'Content-Type: application/json' \
+            -d '{"email":"ci@example.com","password":"secret123","name":"CI","phone_num":"+70000000000"}'
+          curl -fsS -X POST $U/auth/login -H 'Content-Type: application/json' \
+            -d '{"email":"ci@example.com","password":"secret123"}' | grep -q access_token
+          curl -fsS $U/restaurants
+
+      - name: Проверка манифестов
+        run: kubectl kustomize "$K8S_DIR" > /dev/null
+
+      - name: Остановка стека
+        if: always()
+        working-directory: ${{ env.APP_SRC }}
+        run: docker compose down -v
+
+  build:
+    name: Образ ${{ matrix.service }}
+    needs: [changes, test]
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        service: ${{ fromJSON(needs.changes.outputs.services) }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: docker/login-action@v3
+        with:
+          registry: cr.yandex
+          username: json_key
+          password: ${{ secrets.YC_SA_KEY }}
+
+      - name: Сборка и загрузка
+        run: |
+          case ${{ matrix.service }} in
+            gateway) dir=api-gateway ;;
+            *) dir=${{ matrix.service }}-service ;;
+          esac
+          image=$REGISTRY/${{ matrix.service }}:${GITHUB_SHA::7}
+          docker build -t $image "$APP_SRC/$dir"
+          docker push $image
+
+  deploy:
+    name: Деплой в Kubernetes
+    needs: [changes, build]
+    runs-on: ubuntu-24.04
+    environment: cloud
+    steps:
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: v1.33.4
+
+      - name: Доступ к кластеру
+        run: |
+          mkdir -p ~/.kube
+          printf '%s' "${{ secrets.KUBE_CONFIG }}" > ~/.kube/config
+          chmod 600 ~/.kube/config
+          kubectl -n $NAMESPACE get deployments
+
+      - name: Обновление образов
+        run: |
+          for s in $(echo '${{ needs.changes.outputs.services }}' | tr -d '[]"' | tr ',' ' '); do
+            kubectl -n $NAMESPACE set image deployment/$s $s=$REGISTRY/$s:${GITHUB_SHA::7}
+            kubectl -n $NAMESPACE annotate deployment/$s kubernetes.io/change-cause="${GITHUB_SHA::7} ${{ github.event.head_commit.message || 'manual' }}" --overwrite
+          done
+
+      - name: Ожидание раскатки
+        id: rollout
+        run: |
+          for s in $(echo '${{ needs.changes.outputs.services }}' | tr -d '[]"' | tr ',' ' '); do
+            kubectl -n $NAMESPACE rollout status deployment/$s --timeout=120s
+          done
+
+      - name: Откат при ошибке
+        if: failure() && steps.rollout.outcome == 'failure'
+        run: |
+          for s in $(echo '${{ needs.changes.outputs.services }}' | tr -d '[]"' | tr ',' ' '); do
+            kubectl -n $NAMESPACE rollout undo deployment/$s
+            kubectl -n $NAMESPACE rollout status deployment/$s --timeout=180s
+          done
+          kubectl -n $NAMESPACE get deployments -o wide
+
+      - name: Проверка снаружи
+        run: |
+          curl -fsS ${{ vars.APP_URL }}/health
+          curl -fsS ${{ vars.APP_URL }}/api/v1/restaurants > /dev/null
+          kubectl -n $NAMESPACE get deployments -o wide
