@@ -14,15 +14,8 @@ const mountSwagger = (
         response.sendFile(resolvedOpenApiPath);
     });
 
-    app.use(
-        docsPath,
-        swaggerUi.serve,
-        swaggerUi.setup(undefined, {
-            swaggerOptions: {
-                url: specUrl,
-            },
-        }),
-    );
+    const options = { swaggerOptions: { url: specUrl } };
+    app.use(docsPath, swaggerUi.serveFiles(undefined, options), swaggerUi.setup(undefined, options));
 };
 
 export const mountInternalSwagger = (app: express.Application): void => {
