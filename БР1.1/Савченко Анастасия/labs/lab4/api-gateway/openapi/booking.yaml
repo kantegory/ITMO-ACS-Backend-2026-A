@@ -1,0 +1,305 @@
+openapi: 3.1.0
+info:
+  title: Booking Service
+  version: 1.2.0
+  description: |
+    Брони столиков и отзывы. Своя база `booking_db`, порт 8003.
+    Перед созданием брони сервис синхронно спрашивает restaurant-service,
+    существуют ли ресторан и столик (таймаут 3 секунды).
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: /
+    description: тот же хост, на котором открыт Swagger UI (API Gateway)
+tags:
+  - name: reservations
+    description: брони текущего пользователя
+  - name: reviews
+    description: отзывы о ресторанах
+paths:
+  /api/v1/reservations:
+    get:
+      tags: [reservations]
+      operationId: listReservations
+      summary: Мои брони
+      description: Сначала новые.
+      responses:
+        "200":
+          description: список броней
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Reservation"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags: [reservations]
+      operationId: createReservation
+      summary: Забронировать столик
+      description: |
+        Бронь создаётся со статусом `pending`. Если на этот столик в этот день уже есть
+        активная бронь с пересекающимся временем, вернётся 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReservationInput"
+      responses:
+        "201":
+          description: бронь создана
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Reservation"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: ресторан или столик не найден
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: { code: NOT_FOUND, message: столик не найден, status: 404 }
+        "409":
+          description: столик занят на это время
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: { code: CONFLICT, message: столик занят, status: 409 }
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/reservations/{reservation_id}/cancel:
+    parameters:
+      - name: reservation_id
+        in: path
+        required: true
+        schema: { type: integer }
+        example: 1
+    patch:
+      tags: [reservations]
+      operationId: cancelReservation
+      summary: Отменить бронь
+      responses:
+        "200":
+          description: бронь отменена
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reservation_id: { type: integer, example: 1 }
+                  status: { type: string, example: cancelled }
+                  updated_at: { type: string, format: date-time }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/restaurants/{restaurant_id}/reviews:
+    parameters:
+      - name: restaurant_id
+        in: path
+        required: true
+        schema: { type: integer }
+        example: 1
+    get:
+      tags: [reviews]
+      operationId: listReviews
+      summary: Отзывы о ресторане
+      description: Последние 10 отзывов, пагинации по параметрам пока нет.
+      security: []
+      responses:
+        "200":
+          description: отзывы
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Review"
+                  pagination:
+                    type: object
+                    properties:
+                      page: { type: integer, example: 1 }
+                      limit: { type: integer, example: 10 }
+                      total: { type: integer, example: 1 }
+    post:
+      tags: [reviews]
+      operationId: createReview
+      summary: Оставить отзыв
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [score]
+              properties:
+                score: { type: integer, minimum: 1, maximum: 5, example: 5 }
+                comment: { type: string, example: "Отличная паста, вернёмся ещё" }
+      responses:
+        "201":
+          description: отзыв создан
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Review"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+  /api/v1/reviews/{review_id}:
+    parameters:
+      - name: review_id
+        in: path
+        required: true
+        schema: { type: integer }
+        example: 1
+    patch:
+      tags: [reviews]
+      operationId: updateReview
+      summary: Изменить свой отзыв
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                score: { type: integer, minimum: 1, maximum: 5, example: 4 }
+                comment: { type: string, example: "Паста хорошая, но долго ждали" }
+      responses:
+        "200":
+          description: отзыв обновлён
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  review_id: { type: integer, example: 1 }
+                  score: { type: integer, example: 4 }
+                  comment: { type: string, example: "Паста хорошая, но долго ждали" }
+                  edited_at: { type: string, format: date-time }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [reviews]
+      operationId: deleteReview
+      summary: Удалить свой отзыв
+      responses:
+        "204":
+          description: удалён
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    ReservationInput:
+      type: object
+      required: [restaurant_id, table_id, reservation_date, reservation_start, reservation_end, guest_count]
+      properties:
+        restaurant_id: { type: integer, example: 1 }
+        table_id: { type: integer, example: 2 }
+        reservation_date: { type: string, format: date, example: "2026-12-20" }
+        reservation_start: { type: string, example: "19:00" }
+        reservation_end: { type: string, example: "21:00" }
+        guest_count: { type: integer, minimum: 1, example: 2 }
+        notes: { type: string, example: у окна }
+    Reservation:
+      type: object
+      properties:
+        reservation_id: { type: integer, example: 1 }
+        user_id: { type: integer, example: 1 }
+        restaurant_id: { type: integer, example: 1 }
+        table_id: { type: integer, example: 2 }
+        reservation_date: { type: string, format: date, example: "2026-12-20" }
+        reservation_start: { type: string, example: "19:00:00" }
+        reservation_end: { type: string, example: "21:00:00" }
+        guest_count: { type: integer, example: 2 }
+        status:
+          type: string
+          enum: [pending, confirmed, cancelled]
+          example: pending
+        notes: { type: [string, "null"], example: у окна }
+        created_at: { type: string, format: date-time }
+    Review:
+      type: object
+      properties:
+        review_id: { type: integer, example: 1 }
+        user_id: { type: integer, example: 1 }
+        restaurant_id: { type: integer, example: 1 }
+        score: { type: integer, example: 5 }
+        comment: { type: [string, "null"], example: "Отличная паста, вернёмся ещё" }
+        created_at: { type: string, format: date-time }
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string, example: NOT_FOUND }
+            message: { type: string, example: не найден }
+            status: { type: integer, example: 404 }
+  responses:
+    Unauthorized:
+      description: нет токена или токен невалиден
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: { code: UNAUTHORIZED, message: нет токена, status: 401 }
+    Forbidden:
+      description: запись принадлежит другому пользователю
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: { code: FORBIDDEN, message: чужая бронь, status: 403 }
+    NotFound:
+      description: не найдено
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: { code: NOT_FOUND, message: не найдено, status: 404 }
+    Unavailable:
+      description: restaurant-service не ответил за 3 секунды
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: { code: SERVICE_UNAVAILABLE, message: сервис ресторанов недоступен, status: 503 }
+security:
+  - bearerAuth: []

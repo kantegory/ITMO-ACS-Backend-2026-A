@@ -1,9 +1,24 @@
 import express from "express"
 import cors from "cors"
+import fs from "fs"
+import path from "path"
+import YAML from "yaml"
+import swaggerUi from "swagger-ui-express"
 
 const app = express()
 app.use(cors())
 app.use(express.json())
+
+const specs = ["auth", "restaurant", "booking"]
+for (const name of specs) {
+  const doc = YAML.parse(fs.readFileSync(path.join(__dirname, "..", "openapi", `${name}.yaml`), "utf8"))
+  app.get(`/api-docs/${name}.json`, (_req, res) => res.json(doc))
+}
+app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(undefined, {
+  explorer: true,
+  customSiteTitle: "Restaurant Booking API",
+  swaggerOptions: { urls: specs.map(name => ({ url: `/api-docs/${name}.json`, name })) }
+}))
 
 const AUTH = process.env.AUTH_URL || "http://auth:8001"
 const RESTAURANT = process.env.RESTAURANT_URL || "http://restaurant:8002"
