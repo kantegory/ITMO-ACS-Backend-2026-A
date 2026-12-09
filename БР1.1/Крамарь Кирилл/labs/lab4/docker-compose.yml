@@ -3,7 +3,6 @@ services:
     build:
       context: .
       dockerfile: docker/api-gateway.Dockerfile
-    container_name: lab2-api-gateway
     restart: unless-stopped
     environment:
       APP_HOST: 0.0.0.0
@@ -13,13 +12,13 @@ services:
       AUTH_SERVICE_URL: http://auth-service:8001
       RECIPE_SERVICE_URL: http://recipe-service:8002
       INTERACTION_SERVICE_URL: http://interaction-service:8003
-      JWT_SECRET_KEY: change-me-user-jwt-secret
+      JWT_SECRET_KEY: "${JWT_SECRET_KEY:?required}"
       JWT_TOKEN_TYPE: Bearer
       JWT_ACCESS_TOKEN_LIFETIME: 86400
-      SERVICE_JWT_SECRET: change-me-service-jwt-secret
+      SERVICE_JWT_SECRET: "${SERVICE_JWT_SECRET:?required}"
       SERVICE_TOKEN_LIFETIME: 300
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       auth-service:
         condition: service_healthy
@@ -40,25 +39,22 @@ services:
     build:
       context: .
       dockerfile: docker/auth-service.Dockerfile
-    container_name: lab2-auth-service
     restart: unless-stopped
     environment:
       APP_HOST: 0.0.0.0
       APP_PROTOCOL: http
       APP_API_PREFIX: /api/v1
       AUTH_SERVICE_PORT: 8001
-      JWT_SECRET_KEY: change-me-user-jwt-secret
+      JWT_SECRET_KEY: "${JWT_SECRET_KEY:?required}"
       JWT_TOKEN_TYPE: Bearer
       JWT_ACCESS_TOKEN_LIFETIME: 86400
-      SERVICE_JWT_SECRET: change-me-service-jwt-secret
+      SERVICE_JWT_SECRET: "${SERVICE_JWT_SECRET:?required}"
       SERVICE_TOKEN_LIFETIME: 300
       AUTH_DB_HOST: auth-db
       AUTH_DB_PORT: 5432
       AUTH_DB_NAME: auth_db
       AUTH_DB_USER: auth_db
-      AUTH_DB_PASSWORD: auth_db
-    ports:
-      - "8001:8001"
+      AUTH_DB_PASSWORD: "${AUTH_DB_PASSWORD:?required}"
     depends_on:
       auth-db:
         condition: service_healthy
@@ -75,7 +71,6 @@ services:
     build:
       context: .
       dockerfile: docker/recipe-service.Dockerfile
-    container_name: lab2-recipe-service
     restart: unless-stopped
     environment:
       APP_HOST: 0.0.0.0
@@ -84,12 +79,12 @@ services:
       RECIPE_SERVICE_PORT: 8002
       AUTH_SERVICE_URL: http://auth-service:8001
       INTERACTION_SERVICE_URL: http://interaction-service:8003
-      JWT_SECRET_KEY: change-me-user-jwt-secret
+      JWT_SECRET_KEY: "${JWT_SECRET_KEY:?required}"
       JWT_TOKEN_TYPE: Bearer
       JWT_ACCESS_TOKEN_LIFETIME: 86400
-      SERVICE_JWT_SECRET: change-me-service-jwt-secret
+      SERVICE_JWT_SECRET: "${SERVICE_JWT_SECRET:?required}"
       SERVICE_TOKEN_LIFETIME: 300
-      RABBITMQ_URL: amqp://rabbitmq:5672
+      RABBITMQ_URL: "amqp://recipes:${RABBIT_PASSWORD:?required}@rabbitmq:5672"
       RABBITMQ_EXCHANGE: recipe-platform.events
       RABBITMQ_RECIPE_DELETED_QUEUE: interaction.recipe-deleted
       RABBITMQ_RECIPE_DELETED_ROUTING_KEY: recipe.deleted
@@ -97,9 +92,7 @@ services:
       RECIPE_DB_PORT: 5432
       RECIPE_DB_NAME: recipe_db
       RECIPE_DB_USER: recipe_db
-      RECIPE_DB_PASSWORD: recipe_db
-    ports:
-      - "8002:8002"
+      RECIPE_DB_PASSWORD: "${RECIPE_DB_PASSWORD:?required}"
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -118,7 +111,6 @@ services:
     build:
       context: .
       dockerfile: docker/interaction-service.Dockerfile
-    container_name: lab2-interaction-service
     restart: unless-stopped
     environment:
       APP_HOST: 0.0.0.0
@@ -127,12 +119,12 @@ services:
       INTERACTION_SERVICE_PORT: 8003
       AUTH_SERVICE_URL: http://auth-service:8001
       RECIPE_SERVICE_URL: http://recipe-service:8002
-      JWT_SECRET_KEY: change-me-user-jwt-secret
+      JWT_SECRET_KEY: "${JWT_SECRET_KEY:?required}"
       JWT_TOKEN_TYPE: Bearer
       JWT_ACCESS_TOKEN_LIFETIME: 86400
-      SERVICE_JWT_SECRET: change-me-service-jwt-secret
+      SERVICE_JWT_SECRET: "${SERVICE_JWT_SECRET:?required}"
       SERVICE_TOKEN_LIFETIME: 300
-      RABBITMQ_URL: amqp://rabbitmq:5672
+      RABBITMQ_URL: "amqp://recipes:${RABBIT_PASSWORD:?required}@rabbitmq:5672"
       RABBITMQ_EXCHANGE: recipe-platform.events
       RABBITMQ_RECIPE_DELETED_QUEUE: interaction.recipe-deleted
       RABBITMQ_RECIPE_DELETED_ROUTING_KEY: recipe.deleted
@@ -140,9 +132,7 @@ services:
       INTERACTION_DB_PORT: 5432
       INTERACTION_DB_NAME: interaction_db
       INTERACTION_DB_USER: interaction_db
-      INTERACTION_DB_PASSWORD: interaction_db
-    ports:
-      - "8003:8003"
+      INTERACTION_DB_PASSWORD: "${INTERACTION_DB_PASSWORD:?required}"
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -159,18 +149,15 @@ services:
 
   auth-db:
     image: postgres:16
-    container_name: lab2-auth-db
     restart: unless-stopped
     environment:
       POSTGRES_DB: auth_db
       POSTGRES_USER: auth_db
-      POSTGRES_PASSWORD: auth_db
-    ports:
-      - "15433:5432"
+      POSTGRES_PASSWORD: "${AUTH_DB_PASSWORD:?required}"
     volumes:
-      - ./dbs/auth-postgres-data:/var/lib/postgresql/data
+      - auth-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U auth_db -d auth_db"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U auth_db -d auth_db"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -180,18 +167,15 @@ services:
 
   recipe-db:
     image: postgres:16
-    container_name: lab2-recipe-db
     restart: unless-stopped
     environment:
       POSTGRES_DB: recipe_db
       POSTGRES_USER: recipe_db
-      POSTGRES_PASSWORD: recipe_db
-    ports:
-      - "15434:5432"
+      POSTGRES_PASSWORD: "${RECIPE_DB_PASSWORD:?required}"
     volumes:
-      - ./dbs/recipe-postgres-data:/var/lib/postgresql/data
+      - recipe-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U recipe_db -d recipe_db"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U recipe_db -d recipe_db"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -201,18 +185,15 @@ services:
 
   interaction-db:
     image: postgres:16
-    container_name: lab2-interaction-db
     restart: unless-stopped
     environment:
       POSTGRES_DB: interaction_db
       POSTGRES_USER: interaction_db
-      POSTGRES_PASSWORD: interaction_db
-    ports:
-      - "15435:5432"
+      POSTGRES_PASSWORD: "${INTERACTION_DB_PASSWORD:?required}"
     volumes:
-      - ./dbs/interaction-postgres-data:/var/lib/postgresql/data
+      - interaction-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U interaction_db -d interaction_db"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U interaction_db -d interaction_db"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -221,17 +202,16 @@ services:
       - recipe-platform
 
   rabbitmq:
+    volumes:
+      - rabbit-data:/var/lib/rabbitmq
+    hostname: rabbitmq
     image: rabbitmq:3.13-management
-    container_name: lab2-rabbitmq
     restart: unless-stopped
     environment:
-      RABBITMQ_DEFAULT_USER: guest
-      RABBITMQ_DEFAULT_PASS: guest
-    ports:
-      - "5672:5672"
-      - "15672:15672"
+      RABBITMQ_DEFAULT_USER: recipes
+      RABBITMQ_DEFAULT_PASS: "${RABBIT_PASSWORD:?required}"
     healthcheck:
-      test: ["CMD-SHELL", "rabbitmq-diagnostics -q ping"]
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_port_connectivity"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -242,3 +222,9 @@ services:
 networks:
   recipe-platform:
     driver: bridge
+
+volumes:
+  auth-data:
+  recipe-data:
+  interaction-data:
+  rabbit-data:
