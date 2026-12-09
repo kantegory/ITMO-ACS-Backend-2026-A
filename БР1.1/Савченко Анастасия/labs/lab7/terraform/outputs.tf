@@ -17,3 +17,15 @@ output "db_host" {
 output "photos_bucket" {
   value = "https://storage.yandexcloud.net/${yandex_storage_bucket.photos.bucket}"
 }
+
+output "ci_key" {
+  value = jsonencode({
+    id                 = yandex_iam_service_account_key.ci.id
+    service_account_id = yandex_iam_service_account.ci.id
+    created_at         = yandex_iam_service_account_key.ci.created_at
+    key_algorithm      = yandex_iam_service_account_key.ci.key_algorithm
+    public_key         = yandex_iam_service_account_key.ci.public_key
+    private_key        = yandex_iam_service_account_key.ci.private_key
+  })
+  sensitive = true
+}
