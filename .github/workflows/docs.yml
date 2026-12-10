@@ -1,0 +1,67 @@
+name: Docs
+
+on:
+  push:
+    branches: [hw9]
+    paths:
+      - "БР1.1/Савченко Анастасия/homeworks/hw9/**"
+      - "БР1.1/Савченко Анастасия/labs/lab4/api-gateway/openapi/**"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: docs
+  cancel-in-progress: true
+
+env:
+  DOCS_DIR: "БР1.1/Савченко Анастасия/homeworks/hw9"
+  SPEC_DIR: "БР1.1/Савченко Анастасия/labs/lab4/api-gateway/openapi"
+
+jobs:
+  lint:
+    name: Проверка OpenAPI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Redocly lint
+        working-directory: ${{ env.SPEC_DIR }}
+        run: npx -y @redocly/cli@2.89.0 lint
+
+  deploy:
+    name: Сборка и публикация MkDocs
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: ${{ env.DOCS_DIR }}/requirements.txt
+      - name: Зависимости
+        run: pip install -r "$DOCS_DIR/requirements.txt"
+      - name: Спецификации в портал
+        run: cp "$SPEC_DIR"/auth.yaml "$SPEC_DIR"/restaurant.yaml "$SPEC_DIR"/booking.yaml "$DOCS_DIR/docs/api/"
+      - name: Строгая сборка
+        working-directory: ${{ env.DOCS_DIR }}
+        env:
+          NO_MKDOCS_2_WARNING: "1"
+        run: mkdocs build --strict
+      - name: Публикация в gh-pages
+        working-directory: ${{ env.DOCS_DIR }}
+        env:
+          NO_MKDOCS_2_WARNING: "1"
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdocs gh-deploy --force --no-history -m "docs: {sha}"
