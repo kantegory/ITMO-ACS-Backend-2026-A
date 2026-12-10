@@ -8,9 +8,9 @@ Mac выступает управляющей машиной. Ansible соеди
 
 ```sh
 limactl start -y --name=itmo-lr5 ./lima.yaml
-cat > inventory.ini <<'INI'
+cat > inventory.ini <<INI
 [web]
-lab5 ansible_host=lima-itmo-lr5 ansible_ssh_common_args='-F ~/.lima/itmo-lr5/ssh.config'
+lab5 ansible_host=lima-itmo-lr5 ansible_ssh_common_args='-F $HOME/.lima/itmo-lr5/ssh.config'
 INI
 ```
 
@@ -31,14 +31,14 @@ ansible-playbook site.yml
 
 ```sh
 curl -i http://127.0.0.1:8085/health
-limactl shell itmo-lr5 systemctl is-enabled lab5 nginx
-limactl shell itmo-lr5 systemctl is-active lab5 nginx
+limactl shell --workdir / itmo-lr5 systemctl is-enabled lab5 nginx
+limactl shell --workdir / itmo-lr5 systemctl is-active lab5 nginx
 ```
 
 Ответ содержит HTTP 200 и JSON с полями status и environment. Для показа восстановления на учебной ВМ выполните следующие команды:
 
 ```sh
-limactl shell itmo-lr5 sudo systemctl stop lab5
+limactl shell --workdir / itmo-lr5 sudo systemctl stop lab5
 ansible-playbook site.yml
 curl -i http://127.0.0.1:8085/health
 ```
