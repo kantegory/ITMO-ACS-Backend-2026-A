@@ -1,0 +1,61 @@
+# ДЗ8: права пайплайна в Kubernetes (низкопривилегированный деплоер).
+# Применяется один раз администратором кластера: kubectl apply -f ci-rbac.yaml
+# Пайплайн ходит в API кластера от ServiceAccount ci-deployer, а не от администратора.
+# Права только в namespace prod; секреты (secrets), удаление ресурсов и кластерные ресурсы недоступны.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ci-deployer
+  namespace: prod
+---
+# Долгоживущий токен ServiceAccount (его выдаёт control plane, значение в git не хранится)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: ci-deployer-token
+  namespace: prod
+  annotations:
+    kubernetes.io/service-account.name: ci-deployer
+type: kubernetes.io/service-account-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ci-deployer
+  namespace: prod
+rules:
+  - apiGroups: [""]
+    resources: ["services", "configmaps"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses", "networkpolicies"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ci-deployer
+  namespace: prod
+subjects:
+  - kind: ServiceAccount
+    name: ci-deployer
+    namespace: prod
+roleRef:
+  kind: Role
+  name: ci-deployer
+  apiGroup: rbac.authorization.k8s.io
