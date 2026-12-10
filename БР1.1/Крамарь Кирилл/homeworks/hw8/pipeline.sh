@@ -16,6 +16,22 @@ for app in auth-service recipe-service interaction-service api-gateway; do
   docker run --rm --platform linux/amd64 "$tag" node --check "dist/$app/app.js"
   images+=("$tag")
 done
+docker run --rm --platform linux/amd64 -e "DEPLOY_REVISION=$rev" --entrypoint node "itmo/api-gateway:$rev" -e '
+  const child = require("node:child_process").spawn(process.execPath, ["dist/api-gateway/app.js"]);
+  (async () => {
+    try {
+      for (let i = 0; i < 50; i++) {
+        const response = await fetch("http://127.0.0.1:8000/health").catch(() => null);
+        if (response?.ok) {
+          const health = await response.json();
+          if (health.revision !== process.env.DEPLOY_REVISION || health.status !== "ok") throw Error("Unexpected health response");
+          return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 200));
+      }
+      throw Error("Gateway startup timed out");
+    } finally { child.kill(); }
+  })().catch(error => { console.error(error); process.exitCode = 1; });'
 echo "CI passed: four amd64 images, revision $rev"
 # Each invocation stages its own files. Upload completion precedes deployment.
 remote_dir="$("$HW8_SSH" 'umask 077; mkdir -p ~/itmo-hw8; mktemp -d ~/itmo-hw8/run.XXXXXXXX')"

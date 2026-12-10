@@ -5,7 +5,17 @@ dir='БР1.1/Крамарь Кирилл/homeworks/hw8'
 git diff-tree --root --no-commit-id --name-only -r HEAD -- "$dir/app" "$dir/pipeline.sh" "$dir/release.sh" "$dir/check_public.py" | grep . >/dev/null || exit 0
 runner="$(git config --get hw8.sshCommand)"
 export HW8_SSH="$runner"
+export LAB_INTERFACE="$(git config --get hw8.interface || true)"
 rev="$(git rev-parse HEAD)"
 log="$(git rev-parse --absolute-git-dir)/hw8-$rev.log"
 echo "CI/CD $rev → $log"
-"$dir/pipeline.sh" "$rev" 2>&1 | tee "$log"
+python3 - "$dir/pipeline.sh" "$rev" "$log" <<'PYLOCK' 2>&1 | tee "$log"
+import fcntl, pathlib, subprocess, sys
+command, revision, logfile = sys.argv[1:]
+with open(pathlib.Path(logfile).parent / 'hw8-deploy.lock', 'a') as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    if subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() == revision:
+        subprocess.run([command, revision], check=True)
+    else:
+        print('Коммит уже заменён следующей версией')
+PYLOCK
