@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Creates credentials once per local cluster. Existing PVCs rely on them.
+# Creates credentials once per lab cluster. Existing PVCs rely on them.
 set -euo pipefail
 umask 077
-if [[ "$(kubectl config current-context)" != k3d-itmo-lr7 ]]; then
-  echo 'Выберите локальный контекст k3d-itmo-lr7.' >&2
-  exit 1
-fi
+case "$(kubectl config current-context)" in
+  k3d-itmo-lr7) cert_name=localhost; san=DNS:localhost; cert_dir=.local ;;
+  k3d-recipes-vk) cert_name=90.156.214.237; san=IP:90.156.214.237; cert_dir=.local/cloud ;;
+  *) echo 'Неизвестный контекст ЛР7' >&2; exit 1 ;;
+esac
 kubectl create namespace recipes --dry-run=client -o yaml | kubectl apply -f -
-mkdir -p .local
+mkdir -p "$cert_dir"
 if [[ -z "$(kubectl -n recipes get secret app-credentials --ignore-not-found -o name)" ]]; then
   if [[ -n "$(kubectl -n recipes get pvc -o name)" ]]; then
     echo 'У стенда уже есть тома. Восстановите существующие пароли.' >&2
@@ -22,11 +23,11 @@ if [[ -z "$(kubectl -n recipes get secret app-credentials --ignore-not-found -o 
   ) | kubectl -n recipes create secret generic app-credentials --from-env-file=/dev/stdin
 fi
 if [[ -n "$(kubectl -n recipes get secret recipes-tls --ignore-not-found -o name)" ]]; then
-  kubectl -n recipes get secret recipes-tls -o 'jsonpath={.data.tls\.crt}' | openssl base64 -d -A > .local/tls.crt
+  kubectl -n recipes get secret recipes-tls -o 'jsonpath={.data.tls\.crt}' | openssl base64 -d -A > "$cert_dir/tls.crt"
   exit 0
 fi
-if [[ ! -s .local/tls.key || ! -s .local/tls.crt ]]; then
-  openssl req -x509 -newkey rsa:2048 -nodes -days 90 -subj '/CN=localhost' \
-    -addext 'subjectAltName=DNS:localhost' -keyout .local/tls.key -out .local/tls.crt 2>/dev/null
+if [[ ! -s "$cert_dir/tls.key" || ! -s "$cert_dir/tls.crt" ]]; then
+  openssl req -x509 -newkey rsa:2048 -nodes -days 90 -subj "/CN=$cert_name" \
+    -addext "subjectAltName=$san" -keyout "$cert_dir/tls.key" -out "$cert_dir/tls.crt" 2>/dev/null
 fi
-kubectl -n recipes create secret tls recipes-tls --cert=.local/tls.crt --key=.local/tls.key --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n recipes create secret tls recipes-tls --cert="$cert_dir/tls.crt" --key="$cert_dir/tls.key" --dry-run=client -o yaml | kubectl apply -f -

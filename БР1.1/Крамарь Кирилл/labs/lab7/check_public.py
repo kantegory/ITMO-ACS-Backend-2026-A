@@ -8,8 +8,9 @@ import sys
 import local_checks
 
 local = '--local-recovery' in sys.argv[2:]
-if local:
-    local_checks.require_local_cluster()
+cloud = '--cloud-recovery' in sys.argv[2:]
+if local or cloud:
+    local_checks.require_cluster('k3d-recipes-vk' if cloud else 'k3d-itmo-lr7')
 
 base = sys.argv[1].rstrip('/')
 interface = os.environ.get('LAB_INTERFACE')
@@ -47,13 +48,13 @@ path=f'/api/v1/recipes/{rid}'
 request('GET',path,401)
 assert json.loads(request('GET',path,200,authenticated=True))['title']==recipe['title']
 request('POST',path+'/like',201,{},True)
-if local:
+if local or cloud:
     assert local_checks.likes(rid) == 1
     before = local_checks.counters()
 request('DELETE',path,204,authenticated=True)
 request('GET',path,404,authenticated=True)
 
-if local:
+if local or cloud:
     local_checks.verify_delivery(rid, before)
     persisted = json.loads(request('POST','/api/v1/recipes',201,recipe,True))['id']
     local_checks.replace_ready_pod('recipe-db')

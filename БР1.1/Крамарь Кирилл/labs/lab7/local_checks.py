@@ -1,4 +1,4 @@
-"""Checks that deliberately restart components on the disposable local cluster."""
+"""Checks that deliberately restart components on the selected lab cluster."""
 import json
 import subprocess
 import time
@@ -8,9 +8,9 @@ def kubectl(*args):
     return subprocess.check_output(["kubectl", "-n", "recipes", *args], text=True).strip()
 
 
-def require_local_cluster():
-    if kubectl("config", "current-context") != "k3d-itmo-lr7":
-        raise RuntimeError("The recovery test requires the local k3d-itmo-lr7 context")
+def require_cluster(expected):
+    if kubectl("config", "current-context") != expected:
+        raise RuntimeError(f"The recovery test requires context {expected}")
 
 
 def counters():
