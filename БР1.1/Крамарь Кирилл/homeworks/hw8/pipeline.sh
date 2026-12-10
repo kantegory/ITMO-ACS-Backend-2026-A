@@ -16,8 +16,8 @@ for app in auth-service recipe-service interaction-service api-gateway; do
   docker run --rm --platform linux/amd64 "$tag" node --check "dist/$app/app.js"
   images+=("$tag")
 done
-docker run --rm --platform linux/amd64 -e "DEPLOY_REVISION=$rev" --entrypoint node "itmo/api-gateway:$rev" -e '
-  const child = require("node:child_process").spawn(process.execPath, ["dist/api-gateway/app.js"]);
+docker run --rm --platform linux/amd64 -e APP_HOST=127.0.0.1 -e "DEPLOY_REVISION=$rev" --entrypoint node "itmo/api-gateway:$rev" -e '
+  const child = require("node:child_process").spawn(process.execPath, ["dist/api-gateway/app.js"], {stdio:"inherit"});
   (async () => {
     try {
       for (let i = 0; i < 50; i++) {
