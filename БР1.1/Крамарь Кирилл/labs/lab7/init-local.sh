@@ -21,6 +21,10 @@ if [[ -z "$(kubectl -n recipes get secret app-credentials --ignore-not-found -o 
     printf 'RABBIT_PASSWORD=%s\nRABBITMQ_URL=amqp://recipes:%s@rabbitmq:5672\n' "$rabbit_pass" "$rabbit_pass"
   ) | kubectl -n recipes create secret generic app-credentials --from-env-file=/dev/stdin
 fi
+if [[ -n "$(kubectl -n recipes get secret recipes-tls --ignore-not-found -o name)" ]]; then
+  kubectl -n recipes get secret recipes-tls -o 'jsonpath={.data.tls\.crt}' | openssl base64 -d -A > .local/tls.crt
+  exit 0
+fi
 if [[ ! -s .local/tls.key || ! -s .local/tls.crt ]]; then
   openssl req -x509 -newkey rsa:2048 -nodes -days 90 -subj '/CN=localhost' \
     -addext 'subjectAltName=DNS:localhost' -keyout .local/tls.key -out .local/tls.crt 2>/dev/null
