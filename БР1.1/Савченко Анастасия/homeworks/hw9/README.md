@@ -2,6 +2,8 @@
 
 Сайт документации: https://gppovrm.github.io/ITMO-ACS-Backend-2026-A/
 
+Документация Postman: https://documenter.getpostman.com/view/60808176/2sBYPy1B8z
+
 ## Состав
 
 | Что | Где |
