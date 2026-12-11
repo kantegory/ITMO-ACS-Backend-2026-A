@@ -1,0 +1,80 @@
+---
+- name: Configure the Ubuntu lab server
+  hosts: web
+  become: true
+  tasks:
+    - name: Install runtime and proxy
+      ansible.builtin.apt:
+        name: [python3, nginx]
+        state: present
+        update_cache: true
+        cache_valid_time: 86400
+
+    - name: Create application directory
+      ansible.builtin.file:
+        path: /opt/itmo-lab5
+        state: directory
+        mode: "0755"
+
+    - name: Install health service code
+      ansible.builtin.copy:
+        src: health.py
+        dest: /opt/itmo-lab5/health.py
+        mode: "0644"
+      notify: Restart health service
+
+    - name: Configure runtime environment
+      ansible.builtin.template:
+        src: lab5.env.j2
+        dest: /etc/lab5.env
+        mode: "0644"
+      notify: Restart health service
+
+    - name: Install systemd unit
+      ansible.builtin.copy:
+        src: lab5.service
+        dest: /etc/systemd/system/lab5.service
+        mode: "0644"
+      notify: Restart health service
+
+    - name: Configure Nginx listener
+      ansible.builtin.template:
+        src: lab5.conf.j2
+        dest: /etc/nginx/conf.d/itmo-lab5.conf
+        mode: "0644"
+      notify: Reload Nginx
+
+    - name: Validate complete Nginx configuration
+      ansible.builtin.command: /usr/sbin/nginx -t
+      changed_when: false
+
+    - name: Apply configuration handlers
+      ansible.builtin.meta: flush_handlers
+
+    - name: Enable and start both services
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop: [lab5, nginx]
+
+    - name: Verify response through Nginx
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ public_port }}/health"
+        return_content: true
+      register: health
+      until: health.status == 200 and health.json.status == 'ok' and health.json.environment == lab_environment
+      retries: 5
+      delay: 1
+
+  handlers:
+    - name: Restart health service
+      ansible.builtin.systemd_service:
+        name: lab5
+        daemon_reload: true
+        state: restarted
+
+    - name: Reload Nginx
+      ansible.builtin.systemd_service:
+        name: nginx
+        state: reloaded
