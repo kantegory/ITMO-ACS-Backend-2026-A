@@ -1,0 +1,69 @@
+name: itmo-lr6
+services:
+  grafana:
+    image: grafana/grafana:12.3.0
+    restart: unless-stopped
+    ports: ["127.0.0.1:3300:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    secrets: [admin]
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./provisioning:/etc/grafana/provisioning:ro
+      - ./dashboards:/etc/lab-dashboards:ro
+  prometheus:
+    image: prom/prometheus:v3.7.3
+    restart: unless-stopped
+    command: ["--config.file=/etc/prometheus/prometheus.yml","--storage.tsdb.path=/prometheus","--storage.tsdb.retention.time=48h","--storage.tsdb.retention.size=512MB"]
+    volumes: ["./prometheus.yml:/etc/prometheus/prometheus.yml:ro","./runtime/node-target.json:/etc/prometheus/node-target.json:ro","prom-data:/prometheus"]
+  node:
+    image: prom/node-exporter:v1.9.1
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    command: ["--path.rootfs=/host","--web.listen-address=${MON_GATEWAY}:19100","--collector.textfile.directory=/metrics"]
+    volumes: ["/:/host:ro,rslave","./runtime/metrics:/metrics:ro"]
+  blackbox:
+    image: prom/blackbox-exporter:v0.27.0
+    restart: unless-stopped
+    command: ["--config.file=/config.yml"]
+    volumes: ["./blackbox.yml:/config.yml:ro"]
+    networks: [default,recipes]
+  loki:
+    image: grafana/loki:3.6.1
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/local-config.yaml","-log.level=warn"]
+    volumes: ["./loki.yaml:/etc/loki/local-config.yaml:ro","loki-data:/loki"]
+  alloy:
+    image: grafana/alloy:v1.11.3
+    restart: unless-stopped
+    user: "0:0"
+    command: ["run","--storage.path=/data","/etc/alloy/config.alloy"]
+    volumes:
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+      - ./runtime:/inventory:ro
+      - /var/lib/docker/containers:/logs/docker:ro
+      - k3s-logs:/logs/k3s:ro
+      - alloy-data:/data
+networks:
+  default:
+    external: true
+    name: itmo-lr6-monitor
+  recipes:
+    external: true
+    name: itmo-lab4_recipe-platform
+volumes:
+  grafana-data:
+  prom-data:
+  loki-data:
+  alloy-data:
+  k3s-logs:
+    external: true
+    name: ${K3S_LOG_VOLUME}
+secrets:
+  admin:
+    file: ./private/admin

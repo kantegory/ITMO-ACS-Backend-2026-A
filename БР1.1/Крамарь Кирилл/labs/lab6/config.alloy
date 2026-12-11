@@ -1,0 +1,49 @@
+logging {
+  level = "info"
+}
+discovery.file "docker" {
+  files = ["/inventory/docker.json"]
+  refresh_interval = "10s"
+}
+loki.source.file "docker" {
+  targets = discovery.file.docker.targets
+  forward_to = [loki.process.docker.receiver]
+}
+loki.process "docker" {
+  stage.docker {}
+  forward_to = [loki.process.redact.receiver]
+}
+local.file_match "pods" {
+  path_targets = [{"__path__" = "/logs/k3s/pods/*/*/*.log", "runtime" = "kubernetes"}]
+  sync_period = "10s"
+}
+loki.source.file "pods" {
+  targets = local.file_match.pods.targets
+  forward_to = [loki.process.pods.receiver]
+}
+loki.process "pods" {
+  stage.cri {}
+  stage.regex {
+    source = "filename"
+    expression = "^/logs/k3s/pods/(?P<namespace>[^_]+)_(?P<pod>[^_]+)_[^/]+/(?P<container>[^/]+)/"
+  }
+  stage.labels {
+    values = {"namespace" = "", "pod" = "", "container" = ""}
+  }
+  forward_to = [loki.process.redact.receiver]
+}
+loki.process "redact" {
+  stage.replace {
+    expression = "(?i)(-- PARAMETERS:.*)"
+    replace = "-- PARAMETERS: [redacted]"
+  }
+  stage.label_drop {
+    values = ["filename"]
+  }
+  forward_to = [loki.write.local.receiver]
+}
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
