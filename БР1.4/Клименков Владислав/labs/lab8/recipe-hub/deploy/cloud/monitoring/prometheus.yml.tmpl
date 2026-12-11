@@ -1,0 +1,38 @@
+# Конфигурация локального Prometheus для нагрузочных испытаний стенда.
+#
+# Prometheus работает на ноутбуке и ходит в кластер через `kubectl proxy`
+# (порт 8001): API-сервер проксирует запросы к kubelet на узлах, поэтому
+# клиентские сертификаты и токены не нужны. Список узлов переписывается
+# скриптом refresh-targets.sh — при масштабировании Cluster Autoscaler
+# добавляет узел, и Prometheus подхватывает его через file_sd.
+#
+# Плейсхолдер @MON_DIR@ заменяется на абсолютный путь при запуске (start.sh).
+
+global:
+  scrape_interval: 5s
+  evaluation_interval: 15s
+  external_labels:
+    monitor: recipehub-loadtest
+
+scrape_configs:
+  # Метрики контейнеров: CPU, память, троттлинг, сеть. Основа для анализа
+  # узких мест и подбора requests/limits.
+  - job_name: node-cadvisor
+    file_sd_configs:
+      - files: ["@MON_DIR@/.run/targets/cadvisor.json"]
+        refresh_interval: 10s
+    relabel_configs:
+      - source_labels: [metrics_path]
+        target_label: __metrics_path__
+
+  # Метрики самого kubelet: состояние узла, поды, образы.
+  - job_name: node-kubelet
+    file_sd_configs:
+      - files: ["@MON_DIR@/.run/targets/kubelet.json"]
+        refresh_interval: 10s
+    relabel_configs:
+      - source_labels: [metrics_path]
+        target_label: __metrics_path__
+
+  # Результаты k6 приходят сюда же через remote-write (--web.enable-remote-write-receiver),
+  # поэтому scrape-задания для них нет.
