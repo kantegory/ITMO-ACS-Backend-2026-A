@@ -1,0 +1,123 @@
+{{- range .Values.services }}
+{{- $scaled := and $.Values.autoscaling.enabled (or (not $.Values.autoscaling.services) (has .name $.Values.autoscaling.services)) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .name }}
+spec:
+  {{- if not $scaled }}
+  replicas: {{ $.Values.replicas }}
+  {{- end }}
+  minReadySeconds: 10
+  revisionHistoryLimit: 5
+  strategy: {{ toYaml $.Values.deploymentStrategy | nindent 4 }}
+  selector:
+    matchLabels: {app: {{ .name }}}
+  template:
+    metadata:
+      labels: {app: {{ .name }}, tier: application}
+    spec:
+      automountServiceAccountToken: false
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: {{ .name }}
+          image: "{{ $.Values.image.repository }}/lab2-{{ .name }}:{{ required "Set image.tag to a commit SHA" $.Values.image.tag }}"
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          ports: [{name: http, containerPort: {{ .port }}}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          env:
+            - {name: SERVICE_NAME, value: {{ .name | quote }}}
+            - {name: JAVA_TOOL_OPTIONS, value: {{ $.Values.javaOptions | quote }}}
+            - {name: KAFKA_BOOTSTRAP_SERVERS, value: "kafka:9092"}
+            - {name: INTERNAL_HTTP_TIMEOUT_MS, value: {{ $.Values.httpTimeouts.internalMillis | quote }}}
+            - {name: GATEWAY_HTTP_TIMEOUT_MS, value: {{ $.Values.httpTimeouts.gatewayMillis | quote }}}
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef: {name: {{ $.Values.existingSecret }}, key: JWT_SECRET}
+            - name: SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef: {name: {{ $.Values.existingSecret }}, key: SERVICE_TOKEN}
+            {{- if .database }}
+            - {name: DATABASE_URL, value: "jdbc:postgresql://{{ .database }}-db:5432/{{ .database }}_db"}
+            - {name: DATABASE_USER, value: restaurant}
+            - name: DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ $.Values.existingSecret }}, key: {{ .database }}_password}
+            {{- end }}
+            {{- range $.Values.services }}
+            {{- if ne .name "api-gateway" }}
+            - {name: {{ .name | replace "-" "_" | upper }}_URL, value: "http://{{ .name }}:{{ .port }}"}
+            {{- end }}
+            {{- end }}
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            failureThreshold: 120
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            {{- toYaml $.Values.probes.readiness | nindent 12 }}
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            {{- toYaml $.Values.probes.liveness | nindent 12 }}
+          resources: {{ toYaml $.Values.resources | nindent 12 }}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: {{ .name }}}
+spec:
+  {{- if eq .name "api-gateway" }}
+  type: {{ $.Values.gatewayService.type }}
+  {{- end }}
+  selector: {app: {{ .name }}}
+  ports:
+    - name: http
+      port: {{ .port }}
+      targetPort: http
+      {{- if and (eq .name "api-gateway") (eq $.Values.gatewayService.type "NodePort") }}
+      nodePort: {{ $.Values.gatewayService.nodePort }}
+      {{- end }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: {{ .name }}}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: {{ .name }}}
+{{- if $scaled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: {name: {{ .name }}}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: {{ .name }}}
+  minReplicas: {{ $.Values.autoscaling.minReplicas }}
+  maxReplicas: {{ $.Values.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: {{ $.Values.autoscaling.targetCPUUtilizationPercentage }}}
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 30
+      policies: [{type: Pods, value: 2, periodSeconds: 60}]
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies: [{type: Pods, value: 1, periodSeconds: 60}]
+{{- end }}
+{{- end }}

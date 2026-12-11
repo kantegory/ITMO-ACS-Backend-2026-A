@@ -1,0 +1,264 @@
+---
+- name: Provision the restaurant Kubernetes VM
+  hosts: restaurant
+  become: true
+  gather_facts: true
+  pre_tasks:
+    - name: Require a supported Ubuntu LTS on x86_64
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'Ubuntu'
+          - ansible_facts.distribution_version in ['24.04', '26.04']
+          - ansible_facts.architecture == 'x86_64'
+        fail_msg: This playbook targets Ubuntu 24.04 or 26.04 amd64.
+    - name: Require the K3s server minimum capacity before changing the host
+      ansible.builtin.assert:
+        that:
+          - (ansible_facts.processor_vcpus | int >= k3s_min_vcpus | int) or (k3s_allow_undersized | bool)
+          - ansible_facts.memtotal_mb | int >= k3s_min_memory_mb | int
+        fail_msg: >-
+          K3s requires at least {{ k3s_min_vcpus }} vCPUs and
+          {{ k3s_min_memory_mb }} MiB RAM before application resources.
+          This host has {{ ansible_facts.processor_vcpus }} vCPU(s) and
+          {{ ansible_facts.memtotal_mb }} MiB RAM. Resize it before provisioning.
+  tasks:
+    - name: Install system packages
+      ansible.builtin.apt:
+        name: "{{ system_packages }}"
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+    - name: Disable active swap
+      ansible.builtin.command: swapoff -a
+      when: not (k3s_enable_swap | bool) and ansible_facts.swaptotal_mb | int > 0
+      changed_when: true
+    - name: Remove persistent swap entries
+      ansible.builtin.replace:
+        path: /etc/fstab
+        regexp: '^(?!#)(.*\s+swap\s+.*)$'
+        replace: '# \1'
+      when: not (k3s_enable_swap | bool)
+    - name: Configure disk swap for the explicitly selected small VM profile
+      when: k3s_enable_swap | bool
+      block:
+        - name: Create the application state directory
+          ansible.builtin.file:
+            path: /var/lib/restaurant
+            state: directory
+            mode: '0700'
+        - name: Allocate a 3 GiB swap file once
+          ansible.builtin.command: fallocate -l 3G /var/lib/restaurant/swapfile
+          args:
+            creates: /var/lib/restaurant/swapfile
+          register: swap_created
+        - name: Protect the swap file
+          ansible.builtin.file:
+            path: /var/lib/restaurant/swapfile
+            mode: '0600'
+        - name: Initialize new swap storage
+          ansible.builtin.command: mkswap /var/lib/restaurant/swapfile
+          when: swap_created.changed
+          changed_when: true
+        - name: Discover active swap
+          ansible.builtin.command: swapon --show=NAME --noheadings
+          register: active_swap
+          changed_when: false
+        - name: Activate application swap
+          ansible.builtin.command: swapon /var/lib/restaurant/swapfile
+          when: "'/var/lib/restaurant/swapfile' not in active_swap.stdout_lines"
+          changed_when: true
+        - name: Keep swap enabled after reboot
+          ansible.builtin.lineinfile:
+            path: /etc/fstab
+            line: /var/lib/restaurant/swapfile none swap sw 0 0
+        - name: Configure compressed swap before Kubernetes
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/restaurant-zswap.service
+            mode: '0644'
+            content: |
+              [Unit]
+              Description=Compressed swap for the restaurant small VM profile
+              ConditionPathExists=/sys/module/zswap/parameters/enabled
+              Before=k3s.service
+              [Service]
+              Type=oneshot
+              ExecStart=/bin/sh -c 'echo Y > /sys/module/zswap/parameters/enabled'
+              RemainAfterExit=yes
+              [Install]
+              WantedBy=multi-user.target
+        - name: Enable compressed swap now and on boot
+          ansible.builtin.systemd_service:
+            name: restaurant-zswap
+            daemon_reload: true
+            enabled: true
+            state: started
+        - name: Detect the small VM root disk read-ahead control
+          ansible.builtin.stat:
+            path: /sys/block/vda/queue/read_ahead_kb
+          register: root_disk_read_ahead
+        - name: Bound root disk read-ahead on the small VM
+          when: root_disk_read_ahead.stat.exists
+          block:
+            - name: Read current disk read-ahead
+              ansible.builtin.slurp:
+                src: /sys/block/vda/queue/read_ahead_kb
+              register: disk_read_ahead
+            - name: Reduce excessive read-ahead for concurrent JVM and Go processes
+              ansible.builtin.command: blockdev --setra 256 /dev/vda
+              when: disk_read_ahead.content | b64decode | trim != '128'
+              changed_when: true
+            - name: Keep bounded read-ahead after reboot
+              ansible.builtin.copy:
+                dest: /etc/udev/rules.d/90-restaurant-read-ahead.rules
+                mode: '0644'
+                content: 'ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="vda", ATTR{queue/read_ahead_kb}="128"'
+        - name: Create the K3s kubelet drop-in directory
+          ansible.builtin.file:
+            path: /var/lib/rancher/k3s/agent/etc/kubelet.conf.d
+            state: directory
+            mode: '0755'
+        - name: Enable Kubernetes limited swap
+          ansible.builtin.copy:
+            dest: /var/lib/rancher/k3s/agent/etc/kubelet.conf.d/20-restaurant-swap.conf
+            mode: '0600'
+            content: |
+              apiVersion: kubelet.config.k8s.io/v1beta1
+              kind: KubeletConfiguration
+              failSwapOn: false
+              memorySwap:
+                swapBehavior: LimitedSwap
+          notify: Restart K3s
+    - name: Configure kernel modules
+      ansible.builtin.copy:
+        dest: /etc/modules-load.d/restaurant.conf
+        content: "overlay\nbr_netfilter\n"
+        mode: '0644'
+    - name: Install containerd's stacked-peer AppArmor compatibility fix
+      ansible.builtin.copy:
+        src: files/cri-containerd.apparmor.d
+        dest: /etc/apparmor.d/cri-containerd.apparmor.d
+        mode: '0644'
+      notify: Reload container AppArmor policy
+    - name: Load kernel modules
+      ansible.builtin.command: "modprobe {{ item }}"
+      loop: [overlay, br_netfilter]
+      changed_when: false
+    - name: Enable Kubernetes network forwarding
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/90-restaurant.conf
+        mode: '0644'
+        content: |
+          net.ipv4.ip_forward=1
+          net.bridge.bridge-nf-call-iptables=1
+          net.bridge.bridge-nf-call-ip6tables=1
+          {% if k3s_enable_swap | bool %}
+          vm.swappiness=133
+          {% endif %}
+      notify: Apply sysctl
+    - name: Create K3s configuration directory
+      ansible.builtin.file:
+        path: /etc/rancher/k3s
+        state: directory
+        mode: '0700'
+    - name: Configure K3s and protect cluster credentials
+      ansible.builtin.copy:
+        dest: /etc/rancher/k3s/config.yaml
+        mode: '0600'
+        content: |
+          write-kubeconfig-mode: "0600"
+          tls-san:
+            - "{{ k3s_public_address }}"
+          secrets-encryption: true
+          disable: {{ k3s_disable_components | to_json }}
+          kubelet-arg:
+            - "system-reserved={{ k3s_system_reserved }}"
+            - "eviction-hard=memory.available<50Mi,nodefs.available<5%"
+      notify: Restart K3s
+    - name: Download a versioned K3s binary with checksum verification
+      ansible.builtin.get_url:
+        url: "https://github.com/k3s-io/k3s/releases/download/{{ k3s_version }}/k3s"
+        dest: /usr/local/bin/k3s
+        checksum: "sha256:https://github.com/k3s-io/k3s/releases/download/{{ k3s_version }}/sha256sum-amd64.txt"
+        mode: '0755'
+      notify: Restart K3s
+    - name: Provide the kubectl multicall entry point
+      ansible.builtin.file:
+        src: /usr/local/bin/k3s
+        dest: /usr/local/bin/kubectl
+        state: link
+    - name: Create the Helm download directory
+      ansible.builtin.file:
+        path: /var/cache/restaurant-helm
+        state: directory
+        mode: '0755'
+    - name: Download Helm with checksum verification
+      ansible.builtin.get_url:
+        url: https://get.helm.sh/helm-v3.17.3-linux-amd64.tar.gz
+        dest: /var/cache/restaurant-helm/helm.tar.gz
+        checksum: sha256:https://get.helm.sh/helm-v3.17.3-linux-amd64.tar.gz.sha256sum
+        mode: '0644'
+    - name: Unpack Helm
+      ansible.builtin.unarchive:
+        src: /var/cache/restaurant-helm/helm.tar.gz
+        dest: /var/cache/restaurant-helm
+        remote_src: true
+        creates: /var/cache/restaurant-helm/linux-amd64/helm
+    - name: Install Helm
+      ansible.builtin.copy:
+        src: /var/cache/restaurant-helm/linux-amd64/helm
+        dest: /usr/local/bin/helm
+        remote_src: true
+        mode: '0755'
+    - name: Install the K3s systemd unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/k3s.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Restaurant Kubernetes server
+          Wants=network-online.target
+          After=network-online.target
+          [Service]
+          Type=notify
+          ExecStart=/usr/local/bin/k3s server
+          KillMode=process
+          Delegate=yes
+          LimitNOFILE=1048576
+          LimitNPROC=infinity
+          LimitCORE=infinity
+          TasksMax=infinity
+          Restart=always
+          RestartSec=5
+          Environment=GOMEMLIMIT=384MiB
+          [Install]
+          WantedBy=multi-user.target
+      notify: Restart K3s
+    - name: Apply network changes before starting Kubernetes
+      ansible.builtin.meta: flush_handlers
+    - name: Start K3s on boot
+      ansible.builtin.systemd_service:
+        name: k3s
+        enabled: true
+        state: started
+        daemon_reload: true
+    - name: Wait for the Kubernetes API
+      ansible.builtin.command: /usr/local/bin/k3s kubectl get --raw=/readyz
+      register: api_ready
+      until: api_ready.rc == 0
+      retries: 30
+      delay: 10
+      changed_when: false
+      when: not ansible_check_mode
+  handlers:
+    - name: Reload container AppArmor policy
+      ansible.builtin.command: apparmor_parser -r -T /etc/apparmor.d/cri-containerd.apparmor.d
+      changed_when: true
+    - name: Apply sysctl
+      ansible.builtin.command: sysctl -p /etc/sysctl.d/90-restaurant.conf
+      changed_when: true
+    - name: Restart K3s
+      ansible.builtin.systemd_service:
+        name: k3s
+        daemon_reload: true
+        enabled: true
+        state: restarted
