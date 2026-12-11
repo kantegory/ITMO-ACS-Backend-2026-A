@@ -1,0 +1,167 @@
+name: Build, Push and GitOps Deploy
+
+on:
+  push:
+    branches:
+      - lr-6-7-hw-7-8
+      - main
+    paths:
+      - "БР1.1/Gordeev_Artem/labs/lab2/**"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  detect-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      services: ${{ steps.filter.outputs.services }}
+      has_changes: ${{ steps.filter.outputs.has_changes }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect changed services
+        id: filter
+        run: |
+          ALL='["api-gateway","auth-service","profile-service","resume-service","job-service","notification-service"]'
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]] || [[ "${{ github.event.before }}" == "0000000000000000000000000000000000000000" ]]; then
+            echo "services=$ALL" >> "$GITHUB_OUTPUT"
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED=$(git -c core.quotePath=false diff --name-only "${{ github.event.before }}" "${{ github.sha }}")
+          if echo "$CHANGED" | grep -q '^\.github/workflows/deploy\.yml$'; then
+            echo "services=$ALL" >> "$GITHUB_OUTPUT"
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          LIST=()
+          for svc in api-gateway auth-service profile-service resume-service job-service notification-service; do
+            if echo "$CHANGED" | grep -q "^БР1.1/Gordeev_Artem/labs/lab2/${svc}/"; then
+              LIST+=("\"$svc\"")
+            fi
+          done
+
+          if [[ ${#LIST[@]} -eq 0 ]]; then
+            echo "services=[]" >> "$GITHUB_OUTPUT"
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          else
+            JOINED=$(IFS=,; echo "[${LIST[*]}]")
+            echo "services=$JOINED" >> "$GITHUB_OUTPUT"
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  vet:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.has_changes == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        service: ${{ fromJson(needs.detect-changes.outputs.services) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache-dependency-path: БР1.1/Gordeev_Artem/labs/lab2/${{ matrix.service }}/go.sum
+
+      - name: Run go vet
+        working-directory: БР1.1/Gordeev_Artem/labs/lab2/${{ matrix.service }}
+        run: go vet ./...
+
+  build-and-push:
+    needs: [detect-changes, vet]
+    if: needs.detect-changes.outputs.has_changes == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJson(needs.detect-changes.outputs.services) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set short SHA
+        run: echo "SHORT_SHA=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./БР1.1/Gordeev_Artem/labs/lab2/${{ matrix.service }}
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/jubastik/acs-${{ matrix.service }}:latest
+            ghcr.io/jubastik/acs-${{ matrix.service }}:sha-${{ env.SHORT_SHA }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  update-gitops:
+    needs: [detect-changes, build-and-push]
+    if: needs.detect-changes.outputs.has_changes == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout HomeLab-IaC
+        uses: actions/checkout@v4
+        with:
+          repository: Jubastik/HomeLab-IaC
+          ref: main
+          token: ${{ secrets.HOMELAB_GITOPS_TOKEN }}
+          path: homelab-iac
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+
+      - name: Update image tags and validate Helm chart
+        working-directory: homelab-iac/argocd/apps/unhappyjob/overlays/prod
+        env:
+          SERVICES_JSON: ${{ needs.detect-changes.outputs.services }}
+          SHORT_SHA: ${{ github.sha }}
+        run: |
+          TAG="sha-${SHORT_SHA:0:7}"
+          for svc in $(echo "$SERVICES_JSON" | jq -r '.[]'); do
+            yq -i ".controllers[\"${svc}\"].containers.main.image.tag = \"${TAG}\"" values-prod.yaml
+          done
+          helm template unhappyjob oci://ghcr.io/bjw-s-labs/helm/app-template \
+            --version 5.4.0 \
+            --namespace unhappyjob \
+            -f ../../base/values.yaml \
+            -f values-prod.yaml >/dev/null
+
+      - name: Commit and push GitOps update
+        working-directory: homelab-iac
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet argocd/apps/unhappyjob/overlays/prod/values-prod.yaml; then
+            echo "No tag changes to commit."
+            exit 0
+          fi
+          git add argocd/apps/unhappyjob/overlays/prod/values-prod.yaml
+          git commit -m "chore(gitops): update unhappyjob tags to sha-${GITHUB_SHA::7}"
+          git pull --rebase origin main
+          git push origin main

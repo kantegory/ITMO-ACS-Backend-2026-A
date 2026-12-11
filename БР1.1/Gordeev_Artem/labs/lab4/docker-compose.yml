@@ -1,0 +1,182 @@
+services:
+  auth-db:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgrespassword}
+      POSTGRES_DB: auth_db
+    volumes:
+      - auth_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d auth_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  profile-db:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgrespassword}
+      POSTGRES_DB: profile_db
+    volumes:
+      - profile_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d profile_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  resume-db:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgrespassword}
+      POSTGRES_DB: resume_db
+    volumes:
+      - resume_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d resume_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  job-db:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgrespassword}
+      POSTGRES_DB: job_db
+    volumes:
+      - job_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d job_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  zookeeper:
+    image: wurstmeister/zookeeper:latest
+    restart: unless-stopped
+    environment:
+      JVMFLAGS: "-Xmx128m"
+
+  kafka:
+    image: wurstmeister/kafka:latest
+    restart: unless-stopped
+    environment:
+      KAFKA_ADVERTISED_HOST_NAME: kafka
+      KAFKA_CREATE_TOPICS: "user-events:1:1,job-events:1:1"
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_HEAP_OPTS: "-Xmx256m -Xms128m"
+    depends_on:
+      - zookeeper
+
+  auth-service:
+    image: ghcr.io/jubastik/acs-auth-service:latest
+    restart: unless-stopped
+    environment:
+      - DB_HOST=auth-db
+      - DB_USER=${POSTGRES_USER:-postgres}
+      - DB_PASSWORD=${POSTGRES_PASSWORD:-postgrespassword}
+      - DB_NAME=auth_db
+      - DB_PORT=5432
+      - PORT=8081
+      - JWT_SECRET=${JWT_SECRET:-supersecretkey}
+      - KAFKA_BROKER=kafka:9092
+    depends_on:
+      auth-db:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+
+  profile-service:
+    image: ghcr.io/jubastik/acs-profile-service:latest
+    restart: unless-stopped
+    environment:
+      - DB_HOST=profile-db
+      - DB_USER=${POSTGRES_USER:-postgres}
+      - DB_PASSWORD=${POSTGRES_PASSWORD:-postgrespassword}
+      - DB_NAME=profile_db
+      - DB_PORT=5432
+      - PORT=8082
+      - AUTH_SERVICE_URL=http://auth-service:8081
+    depends_on:
+      profile-db:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+
+  resume-service:
+    image: ghcr.io/jubastik/acs-resume-service:latest
+    restart: unless-stopped
+    environment:
+      - DB_HOST=resume-db
+      - DB_USER=${POSTGRES_USER:-postgres}
+      - DB_PASSWORD=${POSTGRES_PASSWORD:-postgrespassword}
+      - DB_NAME=resume_db
+      - DB_PORT=5432
+      - PORT=8083
+    depends_on:
+      resume-db:
+        condition: service_healthy
+
+  job-service:
+    image: ghcr.io/jubastik/acs-job-service:latest
+    restart: unless-stopped
+    environment:
+      - DB_HOST=job-db
+      - DB_USER=${POSTGRES_USER:-postgres}
+      - DB_PASSWORD=${POSTGRES_PASSWORD:-postgrespassword}
+      - DB_NAME=job_db
+      - DB_PORT=5432
+      - PORT=8084
+      - PROFILE_SERVICE_URL=http://profile-service:8082
+      - RESUME_SERVICE_URL=http://resume-service:8083
+      - KAFKA_BROKER=kafka:9092
+    depends_on:
+      job-db:
+        condition: service_healthy
+      profile-service:
+        condition: service_started
+      resume-service:
+        condition: service_started
+      kafka:
+        condition: service_started
+
+  api-gateway:
+    image: ghcr.io/jubastik/acs-api-gateway:latest
+    restart: unless-stopped
+    environment:
+      - PORT=8080
+      - JWT_SECRET=${JWT_SECRET:-supersecretkey}
+      - AUTH_SERVICE_URL=http://auth-service:8081
+      - PROFILE_SERVICE_URL=http://profile-service:8082
+      - RESUME_SERVICE_URL=http://resume-service:8083
+      - JOB_SERVICE_URL=http://job-service:8084
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      - auth-service
+      - profile-service
+      - resume-service
+      - job-service
+
+  notification-service:
+    image: ghcr.io/jubastik/acs-notification-service:latest
+    restart: unless-stopped
+    environment:
+      - KAFKA_BROKER=kafka:9092
+    depends_on:
+      kafka:
+        condition: service_started
+
+volumes:
+  auth_data:
+  profile_data:
+  resume_data:
+  job_data:
