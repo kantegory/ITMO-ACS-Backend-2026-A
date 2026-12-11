@@ -3,7 +3,7 @@ set -euo pipefail
 
 REPO_DIR="/opt/yriy_project/ITMO-ACS-Backend-2026-A/BP1.2/Михайлов_Юрий/labs/lab7"
 CLUSTER_NAME="rental"
-BRANCH="lab7"
+BRANCH="hw8"
 TAG="${1:-latest}"
 ROLLOUT_TIMEOUT="600s"            # 10 минут на каждый deployment
 
