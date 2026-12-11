@@ -1,0 +1,102 @@
+# Конфиг RecipeHub: nginx как обратный прокси к API-шлюзу.
+#
+# ШАБЛОН Ansible: построен из
+# deploy/ansible/roles/nginx/templates/recipe-hub.conf.j2
+# и раскладывается ролью nginx в /etc/nginx/sites-available/recipe-hub.
+# Правки вносить в шаблон в репозитории, а не прямо на сервере —
+# иначе они потеряются при следующем прогоне playbook-а.
+#
+# Переменные: nginx_server_name, nginx_gateway_upstream,
+#             nginx_client_max_body_size (deploy/ansible/group_vars/all.yml).
+#
+# Схема: клиент -> nginx :80 -> api-gateway :3000 (127.0.0.1)
+# Порт 3000 и внутренние порты (БД, RabbitMQ) на сервере привязаны к 127.0.0.1,
+# поэтому наружу доступен только nginx.
+
+server {
+    listen 80;
+    listen [::]:80;
+
+    # `_` работает как "любой Host", т.е. и по IP, и по домену.
+    # Когда появится домен — задай его в nginx_server_name.
+    server_name {{ nginx_server_name }};
+
+    access_log /var/log/nginx/recipe-hub.access.log;
+    error_log  /var/log/nginx/recipe-hub.error.log;
+
+    # Запрет на доступ к внутренним service-to-service маршрутам извне.
+    # Внутри docker-сети сервисы общаются напрямую, а не через nginx,
+    # поэтому блокировка снаружи безопасна.
+    location /api/internal/ {
+        return 403;
+    }
+
+    location / {
+        proxy_pass http://{{ nginx_gateway_upstream }};
+        proxy_http_version 1.1;
+
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # Поддержка WebSocket / upgrade-соединений (на будущее).
+        proxy_set_header Upgrade    $http_upgrade;
+        proxy_set_header Connection "upgrade";
+
+        proxy_connect_timeout 60s;
+        proxy_send_timeout    60s;
+        proxy_read_timeout    60s;
+    }
+
+    # Максимальный размер загружаемого тела (фото рецептов и т.п.).
+    client_max_body_size {{ nginx_client_max_body_size }};
+}
+
+# ---------------------------------------------------------------------------
+# TLS-заготовка (включать при появлении домена, направленного на этот сервер).
+#
+# 1) Прописать домен в nginx_server_name (group_vars/all.yml) и прогнать
+#    playbook: `ansible-playbook site.yml --tags nginx`.
+#
+# 2) Установить certbot и выпустить сертификат:
+#      apt install -y certbot python3-certbot-nginx
+#      certbot --nginx -d recipe-hub.example.com -d www.recipe-hub.example.com
+#
+# 3) Certbot сам добавит дистрибутив с listen 443 ssl и автопродление.
+#    Если настраиваешь вручную — раскомментируй блок ниже, а в server :80
+#    добавь редирект:  return 301 https://$host$request_uri;
+#    ВАЖНО: после установки сертификата правки certbot живут только на сервере,
+#    пока TLS-блок не перенесён в шаблон.
+#
+# server {
+#     listen 443 ssl;
+#     listen [::]:443 ssl;
+#     http2 on;
+#     server_name {{ nginx_server_name }};
+#
+#     ssl_certificate     /etc/letsencrypt/live/{{ nginx_server_name }}/fullchain.pem;
+#     ssl_certificate_key /etc/letsencrypt/live/{{ nginx_server_name }}/privkey.pem;
+#     include             /etc/letsencrypt/options-ssl-nginx.conf;
+#     ssl_dhparam         /etc/letsencrypt/ssl-dhparams.pem;
+#
+#     access_log /var/log/nginx/recipe-hub.access.log;
+#     error_log  /var/log/nginx/recipe-hub.error.log;
+#
+#     location /api/internal/ { return 403; }
+#
+#     location / {
+#         proxy_pass http://{{ nginx_gateway_upstream }};
+#         proxy_http_version 1.1;
+#         proxy_set_header Host              $host;
+#         proxy_set_header X-Real-IP         $remote_addr;
+#         proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+#         proxy_set_header X-Forwarded-Proto $scheme;
+#         proxy_set_header Upgrade           $http_upgrade;
+#         proxy_set_header Connection        "upgrade";
+#         proxy_connect_timeout 60s;
+#         proxy_send_timeout    60s;
+#         proxy_read_timeout    60s;
+#         client_max_body_size {{ nginx_client_max_body_size }};
+#     }
+# }
