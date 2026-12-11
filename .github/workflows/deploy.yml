@@ -1,28 +1,123 @@
-name: Deploy to Yandex Cloud
+name: Fitness Platform CI/CD
 
 on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
+permissions:
+  contents: read
 
+env:
+  APP_ROOT: "БР1.2/Березина Софья/labs/lab3/backend-for-vite"
+  K8S_ROOT: "БР1.2/Березина Софья/labs/lab7/k8s"
+  SERVICES: "auth user workout userworkouts progress blog"
+
+jobs:
+  validate:
+    name: Validate code, manifests, and images
+    runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
+      - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Deploy to server via SSH
-        uses: appleboy/ssh-action@v1.0.3
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
         with:
-          host: ${{ secrets.SERVER_HOST }}
-          username: ${{ secrets.SERVER_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
-          script: |
-            cd "$HOME/ITMO-ACS-Backend-2026-A/БР1.2/Березина Софья/labs/lab3"
-            git pull origin main
-            sudo docker compose down
-            sudo docker compose up -d --build
-            sudo docker compose ps
+          node-version: "18"
+
+      - name: Check JavaScript syntax
+        shell: bash
+        run: |
+          for service in $SERVICES; do
+            find "$APP_ROOT/services/$service/src" -type f -name '*.js' -print0 |
+              while IFS= read -r -d '' source; do
+                node --check "$source"
+              done
+          done
+
+      - name: Set up Ruby for YAML validation
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+
+      - name: Validate Kubernetes and workflow YAML
+        run: |
+          ruby -e 'require "yaml"; ARGV.each { |file| YAML.load_stream(File.read(file)); puts "Valid YAML: #{file}" }' \
+            "$K8S_ROOT"/*.yaml .github/workflows/deploy.yml
+
+      - name: Build service images
+        shell: bash
+        run: |
+          for service in $SERVICES; do
+            docker build \
+              --tag "fitness-platform-${service}:ci" \
+              "$APP_ROOT/services/$service"
+          done
+
+  deploy:
+    name: Deploy to local K3s
+    needs: validate
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, ARM64, fitness-k3s]
+    concurrency:
+      group: fitness-k3s-deploy
+      cancel-in-progress: false
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Verify Docker, cluster, and required secrets
+        shell: bash
+        run: |
+          docker info >/dev/null
+          kubectl get nodes -o wide
+          kubectl wait --for=condition=Ready nodes --all --timeout=120s
+          kubectl apply -f "$K8S_ROOT/00-namespace.yaml"
+          for secret in rabbitmq-auth postgres-auth app-secrets; do
+            kubectl -n fitness get secret "$secret" >/dev/null
+          done
+
+      - name: Build images for this commit
+        shell: bash
+        run: |
+          IMAGE_TAG="${GITHUB_SHA:0:12}"
+          for service in $SERVICES; do
+            docker build \
+              --tag "fitness-platform-${service}:${IMAGE_TAG}" \
+              "$APP_ROOT/services/$service"
+          done
+          echo "IMAGE_TAG=$IMAGE_TAG" >> "$GITHUB_ENV"
+
+      - name: Apply infrastructure and wait for dependencies
+        shell: bash
+        run: |
+          kubectl apply -f "$K8S_ROOT/01-postgres-init.yaml"
+          kubectl apply -f "$K8S_ROOT/02-postgres.yaml"
+          kubectl apply -f "$K8S_ROOT/03-rabbitmq.yaml"
+          kubectl -n fitness rollout status deployment/postgres --timeout=180s
+          kubectl -n fitness rollout status statefulset/rabbitmq --timeout=180s
+
+      - name: Deploy versioned application images
+        shell: bash
+        run: |
+          rendered_manifest="$RUNNER_TEMP/04-applications.yaml"
+          sed -E "s#(:latest)\$#:${IMAGE_TAG}#" \
+            "$K8S_ROOT/04-applications.yaml" > "$rendered_manifest"
+          image_count="$(grep -Ec '^[[:space:]]+image: fitness-platform-[^:[:space:]]+:[0-9a-f]{12}[[:space:]]*$' "$rendered_manifest")"
+          if [[ "$image_count" -ne 6 ]]; then
+            echo "Expected six versioned application images, found $image_count" >&2
+            exit 1
+          fi
+
+          kubectl apply -f "$rendered_manifest"
+          kubectl apply -f "$K8S_ROOT/05-ingress.yaml"
+          for service in $SERVICES; do
+            kubectl -n fitness rollout status \
+              "deployment/$service" --timeout=180s
+          done
+          kubectl -n fitness get deployments,services,ingress,pvc
