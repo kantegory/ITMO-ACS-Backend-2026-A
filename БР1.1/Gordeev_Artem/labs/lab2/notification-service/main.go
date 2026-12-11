@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/segmentio/kafka-go"
 )
@@ -21,12 +24,38 @@ func getEnv(key, fallback string) string {
 
 func main() {
 	broker := getEnv("KAFKA_BROKER", "kafka:9092")
+	healthPort := getEnv("HEALTH_PORT", "8085")
 	topics := []string{"user-events", "job-events"}
 
 	log.Printf("Сервис уведомлений запускается... Брокер: %s", broker)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		conn, err := net.DialTimeout("tcp", broker, 2*time.Second)
+		if err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"status":"error","kafka":"down"}`))
+			return
+		}
+		_ = conn.Close()
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"ok","kafka":"up"}`))
+	})
+
+	srv := &http.Server{
+		Addr:    ":" + healthPort,
+		Handler: mux,
+	}
+	go func() {
+		log.Printf("Healthcheck HTTP сервер запущен на порту %s", healthPort)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Printf("Ошибка HTTP сервера healthcheck: %v", err)
+		}
+	}()
 
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
@@ -41,6 +70,9 @@ func main() {
 	}
 
 	<-ctx.Done()
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer shutdownCancel()
+	_ = srv.Shutdown(shutdownCtx)
 }
 
 func consumeTopic(ctx context.Context, broker, topic string) {

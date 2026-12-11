@@ -1,9 +1,12 @@
 package routes
 
 import (
+	"context"
 	"net/http"
+	"time"
 
 	"resume-service/internal/config"
+	"resume-service/internal/database"
 	"resume-service/internal/handlers"
 
 	"github.com/gin-gonic/gin"
@@ -38,6 +41,18 @@ func RoleMiddleware(roles ...string) gin.HandlerFunc {
 
 func SetupRouter(cfg *config.Config) *gin.Engine {
 	r := gin.Default()
+
+	r.GET("/health", func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+		defer cancel()
+
+		sqlDB, err := database.DB.DB()
+		if err != nil || sqlDB.PingContext(ctx) != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "db": "down"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"status": "ok", "db": "up"})
+	})
 
 	resumeHandler := handlers.NewResumeHandler()
 	internalHandler := handlers.NewInternalHandler()
