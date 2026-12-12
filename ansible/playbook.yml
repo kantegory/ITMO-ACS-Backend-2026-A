@@ -1,0 +1,68 @@
+- name: Развернуть сервис вакансий на Ubuntu
+  hosts: vacancies
+  become: true
+  vars:
+    app_dir: /home/{{ ansible_user }}/ITMO-ACS-Backend-2026-A
+
+  tasks:
+    - name: Установить системные пакеты
+      apt:
+        name: [git, nginx, curl]
+        update_cache: true
+        cache_valid_time: 3600
+
+    # Пакеты Ubuntu конфликтуют с Docker CE на уже настроенной машине.
+    - name: Проверить установленные пакеты
+      package_facts:
+
+    - name: Установить Docker и Compose
+      apt:
+        name: [docker.io, docker-compose-v2]
+      when: "'docker-ce' not in ansible_facts.packages"
+
+    - name: Запустить сервисы и включить автозапуск
+      service:
+        name: "{{ item }}"
+        state: started
+        enabled: true
+      loop: [docker, nginx]
+
+    - name: Получить код от имени владельца репозитория
+      become: false
+      git:
+        repo: https://github.com/Ev0lu/ITMO-ACS-Backend-2026-A.git
+        dest: "{{ app_dir }}"
+        version: bd_lab
+      register: code
+
+    - name: Создать .env один раз, сохранив пароли при повторном запуске
+      template:
+        src: env.j2
+        dest: "{{ app_dir }}/.env"
+        mode: "0600"
+        force: false
+      no_log: true
+
+    - name: Собрать и запустить приложение
+      community.docker.docker_compose_v2:
+        project_src: "{{ app_dir }}"
+        build: "{{ 'always' if code.changed else 'policy' }}"
+
+    - name: Проверить наличие сайта nginx
+      stat:
+        path: /etc/nginx/sites-enabled/vacancies
+      register: site
+
+    - name: Установить конфигурацию nginx
+      command: bash deploy/install-nginx.sh
+      args:
+        chdir: "{{ app_dir }}"
+      when: code.changed or not site.stat.exists
+
+    - name: Проверить запрос к сервису вакансий через nginx
+      uri:
+        url: http://127.0.0.1/api/v1/vacancies?limit=1
+      register: response
+      until: response.status == 200
+      retries: 10
+      delay: 3
