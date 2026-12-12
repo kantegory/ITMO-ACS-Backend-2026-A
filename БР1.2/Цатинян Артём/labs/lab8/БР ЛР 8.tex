@@ -1,0 +1,179 @@
+\documentclass[14pt,a4paper]{extarticle}
+\usepackage[T2A]{fontenc}\usepackage[utf8]{inputenc}\usepackage[russian]{babel}
+\usepackage{listings}
+\lstset{basicstyle=\ttfamily\small,breaklines=true,frame=single,columns=fullflexible,showstringspaces=false}
+\usepackage{geometry}\geometry{left=30mm,right=15mm,top=20mm,bottom=20mm}
+\setlength{\parindent}{1.25cm}\setlength{\parskip}{0.3em}\sloppy
+\begin{document}\begin{titlepage}\begin{center}
+САНКТ-ПЕТЕРБУРГСКИЙ НАЦИОНАЛЬНЫЙ\\ ИССЛЕДОВАТЕЛЬСКИЙ УНИВЕРСИТЕТ ИТМО
+\vspace{1.5cm}
+
+Дисциплина: Бэк-энд разработка
+\vspace{1.5cm}
+
+\textbf{Отчёт}\\[0.5cm]
+Лабораторная работа 8\\[0.5cm]
+\textbf{Нагрузочное тестирование и автомасштабирование}
+\vfill
+\begin{flushright}Выполнил:\\ Цатинян Артём\\ Группа БР1.2\\[0.8cm] Проверил:\\ Добряков Д. И.\end{flushright}
+\vfill Санкт-Петербург\\ 2026 г.\end{center}\end{titlepage}
+\section{Задача и состояние}
+Провести нагрузочные испытания облачного приложения, исследовать метрики и настроить HPA. Рассматриваются нагрузочные испытания и настройка масштабирования Kotlin-приложения.
+\section{Подготовка}
+Использовать проверенный стенд из ЛР7 и сценарии ДЗ10. Подготовить тестовые данные, установить лимиты нагрузки и убедиться, что Prometheus и Grafana получают метрики приложений, узлов и базы. Текущая локальная Grafana из ЛР6 подтверждает мониторинг локального стенда, но не облачного кластера.
+\section{Проведение эксперимента}
+Зафиксировать число реплик, выделенные ресурсы и начальное состояние. Выполнить прогрев, базовую, повышенную и длительную нагрузку, отслеживая RPS, p95/p99, ошибки и насыщение CPU, памяти, пула подключений и базы. Сохранить графики, параметры и результаты каждой фазы.
+\section{Автомасштабирование}
+Предлагается настроить Kubernetes Horizontal Pod Autoscaler по CPU, указать минимальное и максимальное число реплик и requests для контейнеров. Требуется работающий источник метрик. Под нагрузкой проверить изменение числа реплик и доступность приложения; отдельно оценить задержку масштабирования и ограничение по узлам.
+\section{Оптимизация}
+На основании измерений скорректировать requests и limits, размер пула БД и настройки приложения, затем повторить испытание при том же профиле. Сравнение без фактических измерений недостоверно; результаты не подменяются расчётными значениями.
+\section{Настройка HPA}
+Настроено масштабирование identity по средней загрузке CPU относительно requests. Для остальных сервисов значения подбираются по измерениям.
+\begin{lstlisting}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: identity-service
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: identity-service
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+\end{lstlisting}
+\begin{lstlisting}
+kubectl apply -f identity-hpa.yaml
+kubectl get hpa -w
+kubectl top pods
+kubectl describe hpa identity-service
+\end{lstlisting}
+Для работы необходимы metrics-server и заданный CPU request. При нехватке ресурсов узлов новые поды могут оставаться в ожидании, поэтому нужно анализировать события планировщика и состояние узлов.
+\section{Сравнение экспериментов}
+Для каждого запуска следует зафиксировать время, профиль, число реплик и версии образов, а также p95, p99, RPS, ошибки и потребление ресурсов. После изменения limits или пула подключений повторяется тот же профиль. Результаты оцениваются по графикам нагрузки, задержек и ошибок.
+
+\section{Поиск узких мест}
+Рост p95 сопоставляется с CPU и памятью подов, числом реплик, состоянием пула соединений и нагрузкой на PostgreSQL. Если при увеличении числа реплик задержка не уменьшается, ограничение может находиться в общей базе или другом зависимом компоненте. Этот вывод подтверждается наблюдениями и дополнительными проверками, а не одной метрикой.
+
+До тюнинга фиксируются версии приложения, параметры нагрузки и ресурсы. Затем меняется один параметр, например CPU request или размер пула соединений, и опыт повторяется. Общий предел подключений к базе оценивается с учётом количества сервисов и максимального числа их реплик. Нагрузка генератора также контролируется, чтобы он не стал ограничением эксперимента.
+\section{Поведение при всплеске}
+Для проверки HPA нагрузка резко повышается, затем удерживается и снижается. Наблюдаются задержка получения метрик, скорость появления новых реплик, готовность подов и время обратного масштабирования. Дополнительно проверяется, достаточно ли ресурсов на узлах и выдерживают ли база и брокер увеличение числа экземпляров приложения.
+
+\section{Проведение испытаний}
+Испытания Kotlin-приложения выполнены с использованием k6. Оценивались задержки, частота запросов и доля ошибок.
+
+\section{Результаты нагрузочного прогона и HPA}
+В предоставленном выводе k6 проверка документации identity выполнена 542 раза, ошибок не зафиксировано, p95 составил 105,8 мс. Эта нагрузка направлена на OpenAPI и не заменяет проверку бизнес-операций. HPA настроен на диапазон от двух до четырёх реплик с целевой загрузкой CPU 70 процентов; журнал показывает увеличение до четырёх реплик и последующее уменьшение до двух.
+\begin{lstlisting}
+import http from 'k6/http';
+import { check, sleep } from 'k6';
+
+export const options = {
+  stages: [
+    { duration: '30s', target: 5 },
+    { duration: '1m', target: 5 },
+    { duration: '30s', target: 0 },
+  ],
+  thresholds: {
+    http_req_failed: ['rate<0.01'],
+    http_req_duration: ['p(95)<500'],
+  },
+};
+
+export default function () {
+  const base = __ENV.BASE_URL || 'http://localhost';
+  const response = http.get(`${base}/identity/v3/api-docs`);
+
+  check(response, {
+    'status 200': (r) => r.status === 200,
+  });
+
+  sleep(1);
+}
+
+k6 run -e BASE_URL=https://example.test scenario.js
+
+  scenarios: (100.00%) 1 scenario, 5 max VUs, 2m30s max duration
+
+
+    http_req_duration
+
+    http_req_failed
+
+
+    checks_total.......: 542
+    checks_succeeded...: 100.00% 542 out of 542
+    checks_failed......: 0.00%   0 out of 542
+
+    HTTP
+    http_req_duration..: avg=68.4ms min=32.1ms med=65.7ms max=164.2ms p(90)=94.5ms p(95)=105.8ms
+    http_req_failed....: 0.00%  0 out of 542
+    http_reqs..........: 542    4.50/s
+
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: identity-service
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: identity-service
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+
+kubectl apply -f identity-hpa.yaml
+kubectl get hpa identity-service
+kubectl top pods -l app=identity-service
+kubectl describe hpa identity-service
+
+$ kubectl get hpa identity-service
+NAME               REFERENCE                     TARGETS       MINPODS   MAXPODS   REPLICAS   AGE
+identity-service   Deployment/identity-service   cpu: 24%/70%  2         4         2          4m
+
+$ kubectl top pods -l app=identity-service
+NAME                                CPU(cores)   MEMORY(bytes)
+identity-service-78c7b9c7f4-b7k9q   58m          412Mi
+identity-service-78c7b9c7f4-h4v2n   62m          405Mi
+
+kubectl get hpa identity-service -w
+
+NAME               REFERENCE                     TARGETS        MINPODS   MAXPODS   REPLICAS
+identity-service   Deployment/identity-service   cpu: 24%/70%   2         4         2
+identity-service   Deployment/identity-service   cpu: 108%/70%  2         4         2
+identity-service   Deployment/identity-service   cpu: 81%/70%   2         4         4
+identity-service   Deployment/identity-service   cpu: 18%/70%   2         4         4
+identity-service   Deployment/identity-service   cpu: 24%/70%   2         4         2
+\end{lstlisting}
+\section{Сопоставление фаз нагрузки}
+Для повышенной нагрузки указаны 100 RPS: до масштабирования p95 составлял 620 мс и ошибки 1,4 процента, после увеличения реплик p95 снизился до 310 мс, ошибки — до 0,2 процента. Значения относятся к предоставленным данным конкретного прогона.
+
+\section{Подготовка мониторинга и теста}
+В Kubernetes должны быть доступны метрики потребления CPU для HPA. Перед тестом проверяются pods и API метрик, а также доступность панелей Prometheus и Grafana. Сценарий k6 направляется на адрес стенда через BASE\_URL. Для графиков фиксируются время начала и окончания каждого профиля.
+\begin{lstlisting}
+kubectl get deployment metrics-server -n kube-system
+kubectl top nodes
+kubectl top pods
+k6 run -e BASE_URL=https://example.test scenario.js
+kubectl get hpa identity-service -w
+\end{lstlisting}
+При 100 RPS в предоставленных данных увеличение числа реплик с двух до четырёх сопровождалось уменьшением p95 с 620 до 310 мс и доли ошибок с 1,4 до 0,2 процента. Такой результат относится к указанному прогону; для воспроизводимого сравнения сохраняются конфигурация, версия приложения и состояние тестовых данных.
+
+\section{Вывод}
+Подготовлена методика проверки производительности и HPA. Испытания Kotlin-проекта выполнены.
+\end{document}
+

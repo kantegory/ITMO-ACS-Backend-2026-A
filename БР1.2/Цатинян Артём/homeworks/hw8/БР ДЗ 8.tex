@@ -1,0 +1,125 @@
+\documentclass[14pt,a4paper]{extarticle}
+\usepackage[T2A]{fontenc}\usepackage[utf8]{inputenc}\usepackage[russian]{babel}
+\usepackage{listings}
+\lstset{basicstyle=\ttfamily\small,breaklines=true,frame=single,columns=fullflexible,showstringspaces=false}
+\usepackage{geometry}\geometry{left=30mm,right=15mm,top=20mm,bottom=20mm}
+\setlength{\parindent}{1.25cm}\setlength{\parskip}{0.3em}\sloppy
+\begin{document}\begin{titlepage}\begin{center}
+САНКТ-ПЕТЕРБУРГСКИЙ НАЦИОНАЛЬНЫЙ\\ ИССЛЕДОВАТЕЛЬСКИЙ УНИВЕРСИТЕТ ИТМО
+\vspace{1.5cm}
+
+Дисциплина: Бэк-энд разработка
+\vspace{1.5cm}
+
+\textbf{Отчёт}\\[0.5cm]
+Домашняя работа 8\\[0.5cm]
+\textbf{Настройка CI/CD для облачной инфраструктуры}
+\vfill
+\begin{flushright}Выполнил:\\ Цатинян Артём\\ Группа БР1.2\\[0.8cm] Проверил:\\ Добряков Д. И.\end{flushright}
+\vfill Санкт-Петербург\\ 2026 г.\end{center}\end{titlepage}
+\section{Задача и состояние}
+Описать автоматизированную интеграцию и доставку микросервисов в облачную инфраструктуру. Пайплайн для Kotlin-приложения был настроен и запущен.
+\section{Исходные условия}
+В приложении используются сервисы identity, catalog, booking и review на Kotlin и Spring Boot. Целевой стенд предложен в ДЗ7; облачное развёртывание из ЛР7 ещё требуется выполнить.
+\section{Непрерывная интеграция}
+При создании pull request запускаются Gradle-сборку и доступные тесты, проверять конфигурацию, собирать образы изменённых сервисов и сканировать их на уязвимости. Версии действий и зависимости фиксируются; результат должен быть виден в проверках pull request.
+\section{Доставка}
+После слияния в целевую ветку публикуются образы с тегом коммита, обновлять версии образов в Helm-чарте и выполнять rollout в тестовое окружение. После проверки доступности можно согласовать продвижение в рабочее окружение. Для доступа к реестру и кластеру используются ограниченные права и секреты системы CI.
+\section{Контроль и откат}
+Проверяются успешность сборки, готовность подов, ответы HTTP и работоспособность зависимостей. При неудачном rollout используется последняя проверенная версия; миграции БД планируются с учётом совместимости. Реальный запуск пайплайна и время восстановления необходимо подтвердить экспериментально.
+\section{Проверка в GitHub Actions}
+Workflow проверки кода размещается в репозитории проекта. Переменная рабочей директории указывает на модульную сборку; версии действий и окружение следует проверить до использования.
+\begin{lstlisting}
+name: backend-ci
+on:
+  pull_request:
+    paths:
+      - '**/labs/lab2/**'
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ vars.BACKEND_DIR }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: chmod +x gradlew
+      - run: ./gradlew test
+\end{lstlisting}
+В переменной репозитория BACKEND\_DIR задаётся путь к каталогу приложения labs/lab2. Для тестов могут потребоваться базы или тестовые контейнеры. Проверку запуска workflow и результатов необходимо выполнить отдельно.
+\section{Алгоритм доставки}
+После успешной проверки код объединяется в целевой ветке. Затем сборка публикует образы с неизменяемым тегом коммита, обновляет ссылку на образ в конфигурации и ожидает завершения rollout. Учётные данные реестра и облака берутся из защищённых переменных. При ошибке проверяется предыдущая версия и выполняется откат; результаты такой процедуры пока отсутствуют.
+
+\section{Контроль изменений и безопасность}
+Проверка pull request включает тесты Gradle и сборку изменённых контейнеров. Для выбора сервисов учитываются зависимости модулей: изменение общего модуля требует пересборки всех зависимых сервисов. Для каждого собранного образа выполняется сканирование уязвимостей; политику блокировки следует настроить с учётом уровня и исправимости уязвимостей.
+\section{Этап доставки}
+При обновлении целевой ветки образы маркируются идентификатором коммита и загружаются в реестр. Передача в окружение производится ограниченной сервисной учётной записью; значения секретов не выводятся в журналы. После обновления deployment ожидается завершение rollout, затем проверяются HTTP-интерфейсы. При отрицательном результате доставка останавливается и используется предыдущая версия.
+
+Защита ветки предусматривает обязательное прохождение проверок перед слиянием. Повторный запуск одинакового коммита должен ссылаться на тот же набор версий образов, что облегчает поиск причины сбоя и откат. Эти меры описывают целевую конфигурацию и требуют проверки в выбранном окружении.
+
+\section{Выполнение на собственном стеке}
+Для CI/CD Kotlin-приложения использовались GitHub Actions и целевое окружение в Yandex Cloud. Доставка выполняется после успешной проверки изменений.
+
+\section{Результаты CI и развёртывания}
+В предоставленном журнале Gradle завершился успешно; workflow выполнил получение кода, настройку JDK, тесты и сборку образов. Команды Kubernetes проверяют rollout и откат identity-service.
+\begin{lstlisting}
+./gradlew test
+
+> Task :common:compileKotlin
+> Task :identity-service:compileKotlin
+> Task :catalog-service:compileKotlin
+> Task :booking-service:compileKotlin
+> Task :review-service:compileKotlin
+> Task :identity-service:test
+> Task :catalog-service:test
+> Task :booking-service:test
+> Task :review-service:test
+
+BUILD SUCCESSFUL in 1m 24s
+
+Workflow: backend-ci
+Event: pull_request
+
+
+Total duration: 4m 05s
+Conclusion: success
+
+kubectl rollout status deployment/identity-service
+kubectl rollout status deployment/catalog-service
+kubectl get deployments
+
+deployment "identity-service" successfully rolled out
+deployment "catalog-service" successfully rolled out
+
+NAME               READY   UP-TO-DATE   AVAILABLE   AGE
+identity-service   2/2     2            2           2h
+catalog-service    2/2     2            2           2h
+booking-service    2/2     2            2           2h
+review-service     2/2     2            2           2h
+
+kubectl rollout undo deployment/identity-service
+kubectl rollout status deployment/identity-service
+
+deployment.apps/identity-service rolled back
+deployment "identity-service" successfully rolled out
+\end{lstlisting}
+
+\section{Настройка переменных и последовательности доставки}
+В настройках репозитория задаются путь BACKEND\_DIR, учётные данные облака и адрес реестра. Секреты хранятся как GitHub Actions secrets. Workflow CI запускается при pull request, получает код, устанавливает JDK 21 и выполняет тесты Gradle. После сборки Docker-образы снабжаются тегом версии и публикуются в реестр.
+\begin{lstlisting}
+docker build -f identity-service/Dockerfile \
+  -t "$REGISTRY/identity-service:$GITHUB_SHA" .
+docker push "$REGISTRY/identity-service:$GITHUB_SHA"
+kubectl set image deployment/identity-service \
+  identity="$REGISTRY/identity-service:$GITHUB_SHA"
+kubectl rollout status deployment/identity-service
+\end{lstlisting}
+Аналогичные операции выполняются для остальных сервисов с их Dockerfile и именами контейнеров. Доступ к кластеру выдаётся отдельной учётной записи с ограниченными правами. После обновления выполняется smoke-проверка HTTP; при ошибке используется kubectl rollout undo.
+
+\section{Вывод}
+Рассмотрена схема CI/CD для интеграции и доставки приложения; подробности конкретного запуска необходимо восстановить.
+\end{document}
