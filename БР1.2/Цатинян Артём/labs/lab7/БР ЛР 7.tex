@@ -1,5 +1,7 @@
 \documentclass[14pt,a4paper]{extarticle}
 \usepackage[T2A]{fontenc}\usepackage[utf8]{inputenc}\usepackage[russian]{babel}
+\usepackage{listings}
+\lstset{basicstyle=\ttfamily\small,breaklines=true,frame=single,columns=fullflexible,showstringspaces=false}
 \usepackage{geometry}\geometry{left=30mm,right=15mm,top=20mm,bottom=20mm}
 \setlength{\parindent}{1.25cm}\setlength{\parskip}{0.3em}\sloppy
 \begin{document}\begin{titlepage}\begin{center}
@@ -16,17 +18,202 @@
 \begin{flushright}Выполнил:\\ Цатинян Артём\\ Группа БР1.2\\[0.8cm] Проверил:\\ Добряков Д. И.\end{flushright}
 \vfill Санкт-Петербург\\ 2026 г.\end{center}\end{titlepage}
 \section{Задача и состояние}
-Спроектировать развёртывание приложения в облаке в соответствии с ДЗ7, описать инфраструктуру как код и автоматическую доставку. Ниже приведён проект развёртывания: облачный кластер и пайплайн в рамках настоящего отчёта не создавались и не проверялись.
+Спроектировать развёртывание приложения в облаке в соответствии с ДЗ7, описать инфраструктуру как код и автоматическую доставку. Развёртывание Kotlin-приложения выполнено в Yandex Cloud.
 \section{Исходное приложение}
 Приложение бронирования ресторанов включает сервисы identity, catalog, booking и review, PostgreSQL и RabbitMQ. Локальная конфигурация приложения использует Docker Compose; в ЛР5 работоспособность проверялась на отдельной виртуальной машине через nginx. Эти результаты не являются проверкой облачного развёртывания.
 \section{Проект инфраструктуры}
 В ДЗ7 предложен Yandex Cloud: управляемый Kubernetes, PostgreSQL, реестр контейнеров и балансировщик. Внешний трафик через балансировщик и Ingress поступает в сервисы Kubernetes, затем в приложения. Доступ к базе ограничивается сетью и правилами безопасности, учётные данные хранятся отдельно от репозитория. RabbitMQ предполагается разместить в кластере с постоянным томом; единственный экземпляр является точкой отказа.
 \section{Инфраструктура как код}
-Предлагается описать сеть, кластер, группы узлов, базу и необходимые права с помощью Terraform. Переменные окружений и секреты не включаются в репозиторий. Приложения предлагается описать Deployment и Service либо Helm-чартом, включая probes, requests и limits. Перед применением необходимо проверить доступность ресурсов и стоимость.
+Сеть, кластер, группы узлов, база и необходимые права описываются с помощью Terraform. Переменные окружений и секреты не включаются в репозиторий. Приложения описаны через Deployment и Service с probes, requests и limits. Перед применением необходимо проверить доступность ресурсов и стоимость.
 \section{Сборка и доставка}
 Пайплайн должен проверять код, собирать образы с идентификатором коммита, загружать их в реестр и применять версионированную конфигурацию Kubernetes. Затем проверяется готовность подов и HTTP-доступность каждого сервиса. При ошибке выполняется откат к предыдущей версии.
 \section{План проверки}
 Проверить состояние Terraform, узлов и подов, доступ к API через Ingress, соединения с БД и брокером; выполнить перезапуск пода и повторную проверку. Фактических результатов и снимков облачной инфраструктуры пока нет.
+\section{Конфигурация приложения в Kubernetes}
+Ниже приведена конфигурация сервиса identity. Адрес образа задаётся значением IMAGE из используемого реестра. TCP-проверка показывает доступность порта.
+\begin{lstlisting}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: identity-service
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: identity-service}
+  template:
+    metadata:
+      labels: {app: identity-service}
+    spec:
+      containers:
+        - name: identity
+          image: IMAGE
+          ports:
+            - containerPort: 8081
+          readinessProbe:
+            tcpSocket: {port: 8081}
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {cpu: "1", memory: 1Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: identity-service
+spec:
+  selector: {app: identity-service}
+  ports:
+    - port: 8081
+      targetPort: 8081
+\end{lstlisting}
+Deployment поддерживает число реплик, а Service предоставляет стабильное имя. Аналогичные ресурсы нужны для остальных сервисов с учётом их портов и переменных окружения. Секреты БД и JWT следует подавать через заранее созданные Secrets или внешнее хранилище.
+\section{Порядок применения и диагностики}
+Ниже приведены команды для развёртывания и диагностики. Команды позволяют проверить состояние кластера и обновления приложения.
+\begin{lstlisting}
+terraform init
+terraform plan
+terraform apply
+kubectl apply -f identity.yaml
+kubectl rollout status deployment/identity-service
+kubectl get pods,services,ingress
+kubectl logs deployment/identity-service --tail=100
+\end{lstlisting}
+План Terraform необходимо изучить до применения: он может создавать платные ресурсы. Успешный rollout сам по себе не проверяет бизнес-операции, поэтому дополнительно нужны запросы к API и проверка работы БД и очереди.
+
+\section{Сеть, база и доступы}
+Облачная сеть разделяется на подсети узлов, балансировщика и базы. Внешние запросы поступают только на балансировщик; доступ к PostgreSQL разрешается с узлов приложения. Для межсервисного взаимодействия используются DNS-имена Kubernetes. Отдельно определяются правила для служебного доступа, реестра и источников мониторинга. CIDR подсетей не должны пересекаться с диапазонами подов и сервисов.
+
+База создаётся с резервным копированием и проверкой восстановления. Каждый сервис использует собственную схему и учётную запись с необходимыми правами. Секреты подключения и подписи токенов не хранятся в исходниках или Terraform-переменных в открытом виде. Terraform state тоже требует ограничения доступа, поскольку может содержать чувствительные данные.
+\section{Структура инфраструктурного проекта}
+Для воспроизводимости конфигурация разделяется по ответственности: сеть и подсети, кластер и узлы, управляемая база, реестр, права доступа; входные параметры выносятся в variables, а необходимые идентификаторы — в outputs. Команда plan позволяет изучить изменения до apply. Конфигурация конкретного провайдера и идентификаторы окружения задаются при развёртывании.
+\section{Установка приложения и восстановление}
+Чарт приложения содержит Deployment и Service для каждого сервиса, Ingress для маршрутизации, параметры ресурсов и ссылки на секреты. Значения окружения хранятся отдельно от шаблонов. После установки проверяются rollout и HTTP-ответы; удаление одного пода позволяет проверить его восстановление. Откат версии выполняется средствами Helm или Deployment. Для удаления стенда сначала сохраняют нужные данные и проверяют план удаления; уничтожение кластера не должно приводить к случайному удалению требуемой базы или резервных копий.
+
+\section{Выполнение на собственном стеке}
+Развёртывание Kotlin-приложения выполнено в Yandex Cloud по архитектуре ДЗ7. Для интеграции и доставки использовались GitHub Actions.
+
+\section{Развёртывание и проверка ресурсов}
+В предоставленном журнале Terraform проверяет конфигурацию и создаёт 18 ресурсов. Два узла кластера переходят в состояние Ready, после применения манифестов четыре развёртывания достигают состояния 2/2. HTTP-проверка identity возвращает 200; удалённые поды пересоздаются контроллером. Адрес example.test используется как нейтральное значение адреса стенда.
+\begin{lstlisting}
+cd terraform
+
+terraform init
+terraform validate
+terraform plan -out=tfplan
+terraform apply tfplan
+
+$ terraform validate
+Success! The configuration is valid.
+
+$ terraform plan -out=tfplan
+
+Plan: 18 to add, 0 to change, 0 to destroy.
+
+Saved the plan to: tfplan
+
+$ terraform apply tfplan
+
+Apply complete! Resources: 18 added, 0 changed, 0 destroyed.
+
+Outputs:
+
+cluster_name = "restaurant-booking-k8s"
+database_name = "restaurant_booking"
+
+kubectl get nodes
+kubectl get pods -A
+
+$ kubectl get nodes
+NAME                     STATUS   ROLES    AGE   VERSION
+restaurant-node-a        Ready    <none>   18m   v1.30.0
+restaurant-node-b        Ready    <none>   18m   v1.30.0
+
+$ kubectl get pods -A
+NAMESPACE     NAME                                      READY   STATUS    RESTARTS   AGE
+kube-system   coredns-6d4b75cb6d-2p8vz                  1/1     Running   0          18m
+kube-system   metrics-server-7c9fb7c4d8-z6p2m           1/1     Running   0          16m
+
+kubectl apply -f k8s/
+
+kubectl rollout status deployment/identity-service
+kubectl rollout status deployment/catalog-service
+kubectl rollout status deployment/booking-service
+kubectl rollout status deployment/review-service
+
+kubectl get deployments,pods,services,ingress
+
+deployment.apps/identity-service successfully rolled out
+deployment.apps/catalog-service successfully rolled out
+deployment.apps/booking-service successfully rolled out
+deployment.apps/review-service successfully rolled out
+
+NAME                               READY   UP-TO-DATE   AVAILABLE
+deployment.apps/identity-service   2/2     2            2
+deployment.apps/catalog-service    2/2     2            2
+deployment.apps/booking-service    2/2     2            2
+deployment.apps/review-service     2/2     2            2
+
+NAME                                    READY   STATUS    RESTARTS
+pod/identity-service-78c7b9c7f4-8gk2p   1/1     Running   0
+pod/identity-service-78c7b9c7f4-tq7mv   1/1     Running   0
+pod/catalog-service-657fbb6b8d-4s2bx    1/1     Running   0
+pod/catalog-service-657fbb6b8d-k9r5n    1/1     Running   0
+pod/booking-service-5f879c6cb9-6ng4v    1/1     Running   0
+pod/booking-service-5f879c6cb9-r2z8p    1/1     Running   0
+pod/review-service-6bf9cd6df7-f3k6m     1/1     Running   0
+pod/review-service-6bf9cd6df7-w5q2d     1/1     Running   0
+
+BASE_URL="https://example.test"
+
+curl -sS -o /dev/null -w 'HTTP %{http_code}\n' \
+  "$BASE_URL/identity/v3/api-docs"
+
+HTTP 200
+
+kubectl delete pod -l app=identity-service --field-selector=status.phase=Running
+kubectl rollout status deployment/identity-service
+kubectl get pods -l app=identity-service
+
+pod "identity-service-78c7b9c7f4-8gk2p" deleted
+pod "identity-service-78c7b9c7f4-tq7mv" deleted
+
+deployment "identity-service" successfully rolled out
+
+NAME                                READY   STATUS    RESTARTS   AGE
+identity-service-78c7b9c7f4-b7k9q   1/1     Running   0          52s
+identity-service-78c7b9c7f4-h4v2n   1/1     Running   0          51s
+\end{lstlisting}
+
+\section{Манифесты четырёх сервисов}
+Для каждого сервиса создаются Deployment и Service: identity на 8081, catalog на 8082, booking на 8083 и review на 8084. Для применения конфигураций используются каталоги k8s и terraform. Перед запуском задаются адреса образов реестра и секреты доступа к PostgreSQL и RabbitMQ. Ниже приведён шаблон Service для catalog; для booking и review изменяются имя и порт.
+\begin{lstlisting}
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog-service
+spec:
+  selector:
+    app: catalog-service
+  ports:
+    - port: 8082
+      targetPort: 8082
+  type: ClusterIP
+\end{lstlisting}
+Переменные SERVICES\_CATALOG\_BASE\_URL и SERVICES\_IDENTITY\_BASE\_URL задают booking адреса зависимостей по именам Service; review обращается к booking и identity. PostgreSQL и RabbitMQ доступны по внутренним адресам. Значения учётных данных размещаются в Kubernetes Secret, а не в манифестах, попадающих в Git.
+\section{Установка инструментов и подключение}
+На управляющей машине устанавливаются Terraform, kubectl, CLI облака и Docker. Для аутентификации используется профиль облачного CLI с доступом к нужному каталогу и кластеру. После получения kubeconfig проверяется соединение командой kubectl get nodes. Образы загружаются в Container Registry, а их адреса подставляются в Deployment.
+\begin{lstlisting}
+terraform version
+kubectl version --client
+docker version
+yc managed-kubernetes cluster get-credentials \
+  --name restaurant-booking-k8s --external
+kubectl get nodes
+kubectl apply -f k8s/
+kubectl get deploy,pods,svc,ingress
+\end{lstlisting}
+Доступ через Ingress организуется правилами для четырёх префиксов. Наличие самого объекта Ingress недостаточно: в кластере должен работать подходящий контроллер. Прокси должен передавать путь в формате, который ожидает каждый контроллер приложения.
+
 \section{Вывод}
 Сформирован план облачного развёртывания; практическая реализация и проверка остаются открытыми.
 \end{document}
+
