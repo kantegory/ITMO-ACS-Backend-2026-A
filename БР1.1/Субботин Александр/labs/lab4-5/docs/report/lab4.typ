@@ -80,7 +80,7 @@ x-service: &service
 + swap-файл 4 ГБ — без него сборка пяти Go-образов на ВМ с 2 ГБ RAM падает по OOM;
 + firewall `ufw`: `deny incoming`, открыты только `OpenSSH` и `Nginx Full` (80/443), а также
   порт 9100 node-exporter'а — только с bridge-интерфейса `br-rental` docker-сети приложения
-  (нужно для ЛР5);
+  (нужно для ЛР6);
 + по флагу `DISABLE_PASSWORD_AUTH=true` — запрет входа по паролю.
 
 ```bash
@@ -217,7 +217,7 @@ location /api/v1/auth/ {            # защита от перебора пар�
     proxy_pass http://api_gateway;
 }
 location /         { proxy_pass http://api_gateway; }   # API + Swagger
-location /grafana/ { proxy_pass http://grafana; }       # ЛР5
+location /grafana/ { proxy_pass http://grafana; }       # ЛР6
 location /debug/   { return 404; }                      # тестовый маршрут Sentry
 ```
 
@@ -380,5 +380,5 @@ $ curl "http://13.143.182.131/api/v1/properties?city=Санкт-Петербур
 лимиты памяти и приоритет OOM защищают соседние сервисы. Внешний доступ
 организован через nginx в режиме обратного прокси по домену `rental.zzisst.space` с HTTPS
 (Let's Encrypt, автопродление), ограничением частоты запросов к аутентификации и
-проксированием Grafana для ЛР5. Попутно исправлен дефект gateway, из-за
+проксированием Grafana для ЛР6. Попутно исправлен дефект gateway, из-за
 которого gRPC-маршруты переставали работать через 15 секунд после старта.

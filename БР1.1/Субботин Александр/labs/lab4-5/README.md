@@ -1,7 +1,7 @@
-# ЛР4–5: развёртывание и мониторинг сервиса аренды недвижимости
+# ЛР4 и ЛР6: развёртывание и мониторинг сервиса аренды недвижимости
 
 Продолжение ЛР2–3 (папка `lab2-3`): те же Go-микросервисы, подготовленные к работе на
-удалённом сервере (ЛР4), с мониторингом на Grafana (ЛР5), алертами на почту и Sentry
+удалённом сервере (ЛР4), с мониторингом на Grafana (ЛР6), алертами на почту и Sentry
 (доп. задания). Автодеплой из GitHub Actions — ДЗ6 (`homeworks/hw6`,
 `.github/workflows/rental-cicd.yml` в корне репозитория).
 
@@ -24,7 +24,7 @@
 
 ## Что изменилось относительно ЛР3
 
-| | ЛР3 | ЛР4–5 |
+| | ЛР3 | ЛР4, ЛР6 |
 |---|---|---|
 | Порты | всё опубликовано на 0.0.0.0 (5432, 5672, 8081–8084, 9082–9083) | наружу только nginx; gateway и Grafana на `127.0.0.1` |
 | Секреты | в `docker-compose.yaml` | в `.env` (в git только `.env.example`) |
@@ -39,7 +39,7 @@
 ```
 lab4-5/
 ├── docker-compose.yaml             # приложение (ЛР4)
-├── docker-compose.monitoring.yaml  # мониторинг (ЛР5)
+├── docker-compose.monitoring.yaml  # мониторинг (ЛР6)
 ├── docker-compose.local.yaml       # override для Docker Desktop (macOS/Windows)
 ├── .env.example                    # все настройки и секреты
 ├── api-gateway/ user-service/ property-service/ booking-service/ chat-service/
@@ -101,7 +101,7 @@ su deploy -c ./deploy/scripts/deploy.sh
 Текущий стенд — **https://rental.zzisst.space** (`13.143.182.131`, Debian 12, 1 vCPU, 1.9 ГБ RAM, рядом работает VPN),
 поэтому у контейнеров приложения стоят `mem_limit` и `oom_score_adj`, а Go на сервере не собирается.
 
-## Мониторинг (ЛР5)
+## Мониторинг (ЛР6)
 
 Дашборд **Rental — мониторинг микросервисов** (домашняя страница Grafana) состоит из трёх блоков:
 
