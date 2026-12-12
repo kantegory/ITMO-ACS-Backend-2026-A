@@ -42,6 +42,8 @@
   show heading.where(level: 1): set text(size: 16pt)
   show heading.where(level: 2): set text(size: 14pt)
   show figure: set block(breakable: false)
+  // таблицы могут переноситься на следующую страницу, картинки — нет
+  show figure.where(kind: table): set block(breakable: true)
   set figure(supplement: "Рисунок")
   show figure.where(kind: table): set figure(supplement: "Таблица")
   show figure.where(kind: table): set figure.caption(position: top)
