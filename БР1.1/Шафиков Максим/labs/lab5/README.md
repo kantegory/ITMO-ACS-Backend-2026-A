@@ -6,6 +6,14 @@
 
 Выполнить из каталога `labs/lab5`. Для новой Ubuntu-ВМ указать её адрес и SSH-пользователя в `inventory.yml`. При использовании домена для Nginx задать `jobsearch_server_name` в инвентаре.
 
+Перед первым запуском подключиться к ВМ вручную с тем же адресом и SSH-пользователем, что в инвентаре.
+
+```bash
+ssh root@77.105.135.190
+```
+
+Для новой ВМ сверить отпечаток с данными провайдера или через консоль ВМ. При совпадении ввести `yes`, чтобы сохранить ключ в `~/.ssh/known_hosts`. После входа выполнить `exit` и продолжить.
+
 ```bash
 python3 -m venv ~/venvs/itmo-ansible
 source ~/venvs/itmo-ansible/bin/activate
@@ -26,5 +34,3 @@ ansible-playbook -i inventory.yml site.yml --ask-pass
 ```bash
 curl -fsS -o /dev/null -w 'HTTP %{http_code}\n'   http://77.105.135.190/v1/skills
 ```
-
-Для другой ВМ подставить её IP или домен. Ожидается HTTP 200.
