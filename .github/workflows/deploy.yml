@@ -1,0 +1,74 @@
+name: Deploy to Yandex Cloud
+
+on:
+  push:
+    branches: ["hw6"]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Check SSH reachability (diagnostic)
+        continue-on-error: true
+        run: |
+          for p in 22 2222; do
+            echo "== ssh-keyscan port $p"
+            ssh-keyscan -T 10 -p $p ${{ secrets.SSH_HOST }} 2>&1 | head -n 3
+          done
+
+      - name: Deploy via SSH
+        timeout-minutes: 15
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          port: 22
+          script_stop: true
+          command_timeout: 20m
+          script: |
+            set -e
+
+            cd /var/www/apps/carpetshop
+
+            echo "Fetching latest changes..."
+            git fetch origin hw6
+            git checkout -B hw6 FETCH_HEAD
+            git log --oneline -1
+
+            echo "Building images..."
+            docker compose build --build-arg NPM_REGISTRY=https://registry.npmmirror.com/
+
+            echo "Starting containers..."
+            docker compose up -d --remove-orphans
+
+            echo "Recreating API Gateway..."
+            docker compose up -d --no-deps --force-recreate api-gateway
+
+            echo "Waiting for services..."
+            sleep 10
+
+            echo "Checking containers..."
+            docker compose ps
+
+            echo "Checking health endpoint..."
+            curl -fsS \
+              --retry 10 \
+              --retry-delay 3 \
+              --retry-connrefused \
+              http://localhost:8000/health
+
+            echo ""
+            echo "Checking actual API endpoint..."
+            curl -fsS \
+              --retry 10 \
+              --retry-delay 3 \
+              --retry-connrefused \
+              http://localhost:8000/api/v1/carpets
+
+            echo ""
+            echo "Deployment finished successfully!"
