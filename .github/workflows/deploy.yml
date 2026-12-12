@@ -1,0 +1,35 @@
+name: Деплой приложения
+
+on:
+  push:
+    branches: [bd_lab]
+
+# Два обновления не должны одновременно пересобирать одни и те же контейнеры.
+concurrency: bd-lab
+permissions: {}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Обновить приложение по SSH
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          # Проверяем ключ сервера по заранее сохранённой записи.
+          mkdir -p ~/.ssh
+          echo "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          echo "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+          ssh "bdlab@$SSH_HOST" '
+            set -e
+            cd ~/ITMO-ACS-Backend-2026-A
+            git checkout bd_lab
+            git pull --ff-only
+            sudo docker compose up -d --build
+            sudo bash deploy/install-nginx.sh
+            curl -f --retry 6 "http://127.0.0.1/api/v1/vacancies?limit=1"
+          '
