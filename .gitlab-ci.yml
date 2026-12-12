@@ -53,4 +53,31 @@ deploy-to-lix:
     - echo "Pulling images and restarting containers on $DEPLOY_HOST..."
     - ssh $DEPLOY_USER@$DEPLOY_HOST "cd $DEPLOY_DIR && echo '$CI_JOB_TOKEN' | docker login gitlab:5050 -u '$CI_REGISTRY_USER' --password-stdin && export IMAGE_TAG=$CI_COMMIT_SHA && export IMAGE_REGISTRY=$IMAGE_REGISTRY && docker compose pull && docker compose up -d"
   rules:
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && ($K3S_KUBECONFIG == null || $K3S_KUBECONFIG == "")'
+
+deploy-to-k3s:
+  stage: deploy
+  tags: [go]
+  needs:
+    - job: build-master
+      artifacts: false
+  resource_group: k3s-apps
+  environment:
+    name: k3s
+  script:
+    - |
+      set -eu
+      export KUBECONFIG="$K3S_KUBECONFIG"
+      for target in auth-service:auth catalog-service:catalog booking-service:booking review-service:review gateway:gateway; do
+        deployment=${target%%:*}
+        container=${target#*:}
+        kubectl -n apps set image "deployment/$deployment" "$container=$CI_REGISTRY_IMAGE/$container:$CI_COMMIT_SHA"
+        kubectl -n apps rollout status "deployment/$deployment" --timeout=180s
+      done
+      base_url=${K3S_HTTP_URL:-http://k-cluster}
+      for path in /ping /api/v1/catalog/restaurants; do
+        curl --fail --silent --show-error --max-time 10 --output /dev/null "${base_url%/}$path"
+        printf 'OK %s\n' "$path"
+      done
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $K3S_KUBECONFIG'
