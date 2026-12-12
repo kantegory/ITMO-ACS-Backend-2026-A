@@ -1,0 +1,249 @@
+name: ДЗ8 - CI/CD job-search-api в Kubernetes (k3d)
+
+# Пайплайн: изменения -> lint/test -> сборка и публикация образа в ghcr.io -> проверка манифестов
+# -> деплой в кластер с rollout status и автооткатом -> smoke-тест.
+# Запускается при push в feat/hw8 (только для нужных путей) или вручную (Actions -> Run workflow).
+# Только push и workflow_dispatch: репозиторий публичный, а в деплое участвует self-hosted runner.
+on:
+  push:
+    branches: [feat/hw8, feat/hw9]
+    paths:
+      - "БР1.1/Саид Наваф/labs/lab4/**"
+      - "БР1.1/Саид Наваф/hw/hw8/k8s/**"
+      - ".github/workflows/hw8-ci-cd.yml"
+  workflow_dispatch:
+    inputs:
+      demo_broken_image:
+        description: "Демонстрация: выкатить несуществующий образ (проверка автоотката)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Два деплоя в один кластер одновременно не запускаем
+concurrency:
+  group: hw8-deploy-k3d
+  cancel-in-progress: false
+
+env:
+  APP_DIR: "БР1.1/Саид Наваф/labs/lab4"
+  MANIFESTS_DIR: "БР1.1/Саид Наваф/hw/hw8/k8s"
+  NAMESPACE: prod
+  DEPLOYMENT: job-search-api
+  # kubeconfig ServiceAccount ci-deployer лежит на машине runner, вне репозитория
+  KUBECONFIG_CI: /etc/hw8-ci/kubeconfig
+
+jobs:
+  # 1. Что изменилось: пересобирать образ только при изменении кода приложения
+  changes:
+    name: Определение изменённых компонентов
+    runs-on: ubuntu-latest
+    outputs:
+      app: ${{ steps.diff.outputs.app }}
+      manifests: ${{ steps.diff.outputs.manifests }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          full=false
+          if [ "${{ github.event_name }}" != "push" ]; then full=true; fi
+          if [ -z "${BEFORE:-}" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then full=true; fi
+          if [ "$full" = "false" ] && ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then full=true; fi
+          if [ "$full" = "true" ]; then
+            echo "Ручной запуск или первый push: считаем изменёнными все компоненты"
+            echo "app=true" >> "$GITHUB_OUTPUT"
+            echo "manifests=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git -c core.quotePath=false diff --name-only "$BEFORE" "$GITHUB_SHA" > changed.txt
+          echo "Изменённые файлы:"; cat changed.txt
+          app=false; man=false
+          if grep -qF -- "$APP_DIR/" changed.txt; then app=true; fi
+          if grep -qF -- "$MANIFESTS_DIR/" changed.txt; then man=true; fi
+          if grep -qF -- ".github/workflows/hw8-ci-cd.yml" changed.txt; then app=true; man=true; fi
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+          echo "manifests=$man" >> "$GITHUB_OUTPUT"
+          echo "Приложение изменилось: $app; манифесты изменились: $man"
+
+  # 2. CI: форматирование, статический анализ, тесты, сборка кода
+  lint-test:
+    name: Lint и тесты (gofmt, go vet, go test, go build)
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: "БР1.1/Саид Наваф/labs/lab4/go.mod"
+      - name: gofmt (предупреждение)
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "::warning::gofmt: файлы не отформатированы"
+            echo "$unformatted"
+          else
+            echo "gofmt: замечаний нет"
+          fi
+      - name: go vet
+        working-directory: ${{ env.APP_DIR }}
+        run: go vet ./...
+      - name: go test
+        working-directory: ${{ env.APP_DIR }}
+        run: go test ./...
+      - name: go build
+        working-directory: ${{ env.APP_DIR }}
+        run: go build ./...
+
+  # 3. Артефакт: версионированный образ в реестре (тег = SHA коммита)
+  build-push:
+    name: Сборка и публикация образа (${{ matrix.component }})
+    needs: [changes, lint-test]
+    if: needs.changes.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: job-search-api
+            context: "БР1.1/Саид Наваф/labs/lab4"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Имя образа
+        id: meta
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ matrix.component }}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          push: true
+          tags: ${{ steps.meta.outputs.image }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+  # 4. Проверка манифестов на стороне API-сервера, ничего не применяя
+  validate-manifests:
+    name: Проверка манифестов (kubectl apply --dry-run=server)
+    needs: changes
+    if: needs.changes.outputs.app == 'true' || needs.changes.outputs.manifests == 'true'
+    runs-on: [self-hosted, k3d-wsl]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Проверка доступа ServiceAccount
+        run: |
+          export KUBECONFIG="$KUBECONFIG_CI"
+          kubectl version
+          kubectl -n "$NAMESPACE" get deployment "$DEPLOYMENT"
+      - name: Server-side dry-run
+        run: |
+          export KUBECONFIG="$KUBECONFIG_CI"
+          grep -q "IMAGE_PLACEHOLDER" "$MANIFESTS_DIR/03-app.yaml"
+          mkdir -p "$RUNNER_TEMP/validate"
+          for f in "$MANIFESTS_DIR"/0[1-6]-*.yaml; do
+            sed "s|IMAGE_PLACEHOLDER|registry.invalid/job-search-api:validate|g" "$f" > "$RUNNER_TEMP/validate/$(basename "$f")"
+          done
+          kubectl apply --dry-run=server -f "$RUNNER_TEMP/validate"
+
+  # 5. CD: применение манифестов с новым образом, ожидание выкатки, откат при неудаче, smoke-тест
+  deploy:
+    name: Деплой в кластер и проверка
+    needs: [changes, validate-manifests, build-push]
+    if: ${{ !cancelled() && !failure() && (needs.changes.outputs.app == 'true' || needs.changes.outputs.manifests == 'true') }}
+    runs-on: [self-hosted, k3d-wsl]
+    env:
+      INGRESS_HOST: jobsearch.localtest.me
+      INGRESS_URL: http://127.0.0.1:8081
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Выбор образа
+        run: |
+          export KUBECONFIG="$KUBECONFIG_CI"
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          TIMEOUT=240s
+          if [ "${{ inputs.demo_broken_image }}" = "true" ]; then
+            IMAGE="ghcr.io/${OWNER}/job-search-api:does-not-exist"
+            TIMEOUT=90s
+            echo "::warning::Демонстрация: выкатывается несуществующий образ, ожидается автооткат"
+          elif [ "${{ needs.build-push.result }}" = "success" ]; then
+            IMAGE="ghcr.io/${OWNER}/job-search-api:${GITHUB_SHA}"
+          else
+            IMAGE="$(kubectl -n "$NAMESPACE" get deployment "$DEPLOYMENT" -o jsonpath='{.spec.template.spec.containers[?(@.name=="api")].image}')"
+            echo "Код приложения не менялся: остаётся текущий образ"
+          fi
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          echo "ROLLOUT_TIMEOUT=$TIMEOUT" >> "$GITHUB_ENV"
+          echo "Образ для выкатки: $IMAGE"
+
+      - name: Применение манифестов
+        run: |
+          export KUBECONFIG="$KUBECONFIG_CI"
+          echo "--- до деплоя ---"
+          kubectl -n "$NAMESPACE" rollout history "deployment/$DEPLOYMENT"
+          mkdir -p "$RUNNER_TEMP/rendered"
+          for f in "$MANIFESTS_DIR"/0[1-6]-*.yaml; do
+            sed "s|IMAGE_PLACEHOLDER|${IMAGE}|g" "$f" > "$RUNNER_TEMP/rendered/$(basename "$f")"
+          done
+          kubectl apply -f "$RUNNER_TEMP/rendered"
+          # запись для kubectl rollout history: ставится ПОСЛЕ apply, чтобы попала на новый ReplicaSet,
+          # а не на ещё текущий старый
+          kubectl -n "$NAMESPACE" annotate "deployment/$DEPLOYMENT" \
+            kubernetes.io/change-cause="CI ${GITHUB_SHA::7}, run #${GITHUB_RUN_NUMBER}, ${IMAGE##*/}" --overwrite
+
+      - name: Ожидание выкатки (rollout status)
+        id: rollout
+        run: |
+          export KUBECONFIG="$KUBECONFIG_CI"
+          kubectl -n "$NAMESPACE" rollout status "deployment/$DEPLOYMENT" --timeout="$ROLLOUT_TIMEOUT"
+
+      - name: Диагностика и автооткат при неудачной выкатке
+        if: ${{ failure() && steps.rollout.outcome == 'failure' }}
+        run: |
+          export KUBECONFIG="$KUBECONFIG_CI"
+          echo "=== Выкатка не удалась, состояние подов ==="
+          kubectl -n "$NAMESPACE" get pods -l app=job-search-api -o wide || true
+          echo "--- последние события namespace ---"
+          kubectl -n "$NAMESPACE" get events --sort-by=.lastTimestamp | tail -n 15 || true
+          echo "=== Откат на предыдущую ревизию ==="
+          kubectl -n "$NAMESPACE" rollout undo "deployment/$DEPLOYMENT"
+          kubectl -n "$NAMESPACE" rollout status "deployment/$DEPLOYMENT" --timeout=240s
+          kubectl -n "$NAMESPACE" get deployment "$DEPLOYMENT" -o jsonpath='{.spec.template.spec.containers[?(@.name=="api")].image}{"\n"}'
+          echo "::error::Выкатка не удалась, выполнен автоматический откат"
+
+      - name: Smoke-тест через Ingress
+        run: |
+          for i in $(seq 1 20); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' -H "Host: ${INGRESS_HOST}" "${INGRESS_URL}/api/v1/categories" || true)"
+            if [ "$code" = "200" ]; then echo "API отвечает: HTTP $code"; exit 0; fi
+            echo "Ждём API ($i/20), код: $code"; sleep 3
+          done
+          echo "API не ответил"; exit 1
+
+      - name: Итог
+        if: always()
+        run: |
+          export KUBECONFIG="$KUBECONFIG_CI"
+          {
+            echo "### Деплой job-search-api"
+            echo "- коммит: \`${GITHUB_SHA::7}\`"
+            echo "- образ: \`${IMAGE:-не выбран}\`"
+            echo '```'
+            kubectl -n "$NAMESPACE" get pods -l app=job-search-api -o wide || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
