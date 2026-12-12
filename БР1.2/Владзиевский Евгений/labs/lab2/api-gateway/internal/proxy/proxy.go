@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -9,8 +10,25 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// Транспорт настроен явно. У http.DefaultTransport MaxIdleConnsPerHost = 2,
+// поэтому под нагрузкой шлюз закрывал и открывал TCP-соединение почти на
+// каждый запрос: при 200 запросах в секунду это давало хвосты задержек в
+// секунды при незагруженном процессоре узла.
 var httpClient = &http.Client{
 	Timeout: 30 * time.Second,
+	Transport: &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
+			Timeout:   5 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		MaxIdleConns:          512,
+		MaxIdleConnsPerHost:   128, // столько соединений держим живыми к каждому сервису
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+		ForceAttemptHTTP2:     true,
+	},
 }
 
 func ProxyRequest(targetURL string, c *gin.Context) {

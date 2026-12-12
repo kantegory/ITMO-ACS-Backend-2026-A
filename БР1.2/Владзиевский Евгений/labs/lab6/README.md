@@ -54,7 +54,7 @@ ansible-playbook monitoring.yml --ask-pass
 
 | Что | Адрес |
 |---|---|
-| Grafana | http://192.168.1.245/grafana/ |
+| Grafana | http://192.168.1.184/grafana/ |
 | Дашборд | Rental → «Rental App — ресурсы, доступность, логи» |
 | Prometheus | только внутри docker-сети |
 | Loki | только внутри docker-сети |

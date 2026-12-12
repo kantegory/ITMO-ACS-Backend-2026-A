@@ -9,7 +9,7 @@
 ```
 ansible/
 ├── ansible.cfg                 # настройки: инвентарь, вывод, pipelining
-├── inventory/hosts.yml         # хост rental-server (192.168.1.245)
+├── inventory/hosts.yml         # хост rental-server (192.168.1.184)
 ├── group_vars/rental_servers.yml  # переменные окружения и список пакетов
 ├── site.yml                    # главный плейбук: common → docker → nginx → app
 └── roles/

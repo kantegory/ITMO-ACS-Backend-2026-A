@@ -4,7 +4,7 @@
 #   ./deploy.sh [user@host]
 set -euo pipefail
 
-TARGET="${1:-ubuntu@192.168.1.245}"
+TARGET="${1:-ubuntu@192.168.1.184}"
 APP_DIR="/opt/rental-app"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="$HERE/../../lab2"          # исходники микросервисов из ЛР2/ЛР3

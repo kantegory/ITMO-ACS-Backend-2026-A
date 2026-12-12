@@ -20,17 +20,17 @@
 
 ```bash
 # проверить, что API отвечает
-curl http://192.168.1.245/health
+curl http://192.168.1.184/health
 
 # зарегистрироваться и получить токен
-curl -X POST http://192.168.1.245/api/v1/auth/register \
+curl -X POST http://192.168.1.184/api/v1/auth/register \
      -H 'Content-Type: application/json' \
      -d '{"email":"user@example.com","password":"Passw0rd!",
           "full_name":"Иван Иванов","role":"tenant"}'
 
 # запрос с токеном
 curl -H "Authorization: Bearer $TOKEN" \
-     http://192.168.1.245/api/v1/properties
+     http://192.168.1.184/api/v1/properties
 ```
 
 ## Куда идти дальше

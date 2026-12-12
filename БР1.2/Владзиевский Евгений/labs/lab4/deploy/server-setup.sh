@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ЛР4, шаг 1: предварительная настройка удалённого сервера.
 # Запускается ОДИН раз на сервере (Ubuntu 24.04) под пользователем с sudo:
-#   ssh ubuntu@192.168.1.245 'bash -s' < server-setup.sh
+#   ssh ubuntu@192.168.1.184 'bash -s' < server-setup.sh
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 

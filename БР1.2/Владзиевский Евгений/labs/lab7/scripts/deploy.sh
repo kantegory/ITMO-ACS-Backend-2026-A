@@ -43,4 +43,4 @@ kubectl -n "${NS}" get pods -o wide
 kubectl -n "${NS}" get ingress
 
 echo "==> проверка снаружи"
-curl -fsS http://192.168.1.245/health && echo
+curl -fsS http://192.168.1.184/health && echo

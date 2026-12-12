@@ -1,7 +1,7 @@
 # ЛР7 — Облачное развёртывание веб-приложения (Kubernetes)
 
 Развёртывание микросервисного приложения в Kubernetes согласно
-техническому дизайну из ДЗ7. Кластер — **k3s** на сервере `192.168.1.245`.
+техническому дизайну из ДЗ7. Кластер — **k3s** на сервере `192.168.1.184`.
 
 ## Структура
 
@@ -53,14 +53,14 @@ curl -sfL https://get.k3s.io | sudo sh -
 ```bash
 kubectl -n rental get pods
 kubectl -n rental get ingress
-curl http://192.168.1.245/health
-curl -X POST http://192.168.1.245/api/v1/auth/register \
+curl http://192.168.1.184/health
+curl -X POST http://192.168.1.184/api/v1/auth/register \
      -H 'Content-Type: application/json' \
      -d '{"email":"user@example.com","password":"Passw0rd!","full_name":"Иван Иванов","role":"tenant"}'
 ```
 
 Grafana из ЛР6 осталась в Docker на узле и доступна через тот же Ingress:
-http://192.168.1.245/grafana/ — маршрут ведёт на сервис без селектора с
+http://192.168.1.184/grafana/ — маршрут ведёт на сервис без селектора с
 EndpointSlice, указывающим на адрес узла.
 
 ## Подводные камни, на которые наткнулся

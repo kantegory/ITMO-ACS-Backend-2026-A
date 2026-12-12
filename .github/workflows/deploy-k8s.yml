@@ -33,6 +33,8 @@ env:
   SRC_DIR: БР1.2/Владзиевский Евгений/labs/lab2
   K8S_DIR: БР1.2/Владзиевский Евгений/labs/lab7/k8s
   DOCS_DIR: БР1.2/Владзиевский Евгений/homeworks/hw9
+  # адрес сервера в одном месте: меняется тут, а не по всему файлу
+  APP_HOST: 192.168.1.184
   NAMESPACE: rental
   KUBECONFIG: /etc/rancher/k3s/k3s.yaml
 
@@ -157,7 +159,7 @@ jobs:
         id: smoke
         run: |
           for i in $(seq 1 20); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' http://192.168.1.245/health || true)
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://${APP_HOST}/health || true)
             [ "$code" = "200" ] && { echo "health: 200 (попытка $i)"; break; }
             echo "health: $code, ждём ($i/20)"; sleep 5
           done
@@ -178,14 +180,14 @@ jobs:
           }
 
           check "запрос без токена" "401" \
-            curl -s -o /dev/null -w '%{http_code}' http://192.168.1.245/api/v1/users/me
+            curl -s -o /dev/null -w '%{http_code}' http://${APP_HOST}/api/v1/users/me
 
           check "вход с неверным паролем" "400 401" \
-            curl -s -o /dev/null -w '%{http_code}' -X POST http://192.168.1.245/api/v1/auth/login \
+            curl -s -o /dev/null -w '%{http_code}' -X POST http://${APP_HOST}/api/v1/auth/login \
               -H 'Content-Type: application/json' -d '{"email":"nobody@example.com","password":"wrong"}'
 
           check "сайт документации" "200" \
-            curl -s -o /dev/null -w '%{http_code}' http://192.168.1.245/docs/
+            curl -s -o /dev/null -w '%{http_code}' http://${APP_HOST}/docs/
 
       - name: Откат при неудаче
         if: failure() && steps.rollout.outcome != 'skipped'
@@ -199,7 +201,7 @@ jobs:
                      payment-service messaging-service api-gateway; do
             kubectl -n "${NAMESPACE}" rollout status "deployment/${dep}" --timeout=120s || true
           done
-          curl -s -o /dev/null -w 'после отката health=%{http_code}\n' http://192.168.1.245/health
+          curl -s -o /dev/null -w 'после отката health=%{http_code}\n' http://${APP_HOST}/health
 
       - name: Состояние кластера
         if: always()

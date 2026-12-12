@@ -18,20 +18,20 @@
 
 | Параметр | Значение |
 |---|---|
-| Адрес | `192.168.1.245` |
+| Адрес | `192.168.1.184` |
 | ОС | Ubuntu 24.04.5 LTS (x86_64, KVM) |
 | Пользователь | `ubuntu` (в группе `sudo`) |
 | Каталог приложения | `/opt/rental-app` |
-| Точка входа | `http://192.168.1.245/` (nginx :80) |
+| Точка входа | `http://192.168.1.184/` (nginx :80) |
 
 ## Порядок развёртывания
 
 ```bash
 # 1. Предварительная настройка сервера (один раз)
-ssh ubuntu@192.168.1.245 'bash -s' < deploy/server-setup.sh
+ssh ubuntu@192.168.1.184 'bash -s' < deploy/server-setup.sh
 
 # 2-3. Развёртывание приложения и настройка nginx
-cd deploy && ./deploy.sh ubuntu@192.168.1.245
+cd deploy && ./deploy.sh ubuntu@192.168.1.184
 ```
 
 Повторный запуск `deploy.sh` выполняет обновление: синхронизирует исходники,
@@ -41,7 +41,7 @@ cd deploy && ./deploy.sh ubuntu@192.168.1.245
 ## Схема развёртывания
 
 ```
-                    ┌──────────────────────── 192.168.1.245 (Ubuntu 24.04) ────────────────────────┐
+                    ┌──────────────────────── 192.168.1.184 (Ubuntu 24.04) ────────────────────────┐
                     │                                                                              │
 Клиент  ──:80──►    │  nginx (reverse proxy)  ──►  127.0.0.1:8080  api-gateway (docker)            │
                     │                                      │                                       │
@@ -62,8 +62,8 @@ loopback-интерфейсе (`127.0.0.1:8080`), порты баз данных
 ## Проверка
 
 ```bash
-curl http://192.168.1.245/health
-curl -X POST http://192.168.1.245/api/v1/auth/register \
+curl http://192.168.1.184/health
+curl -X POST http://192.168.1.184/api/v1/auth/register \
      -H 'Content-Type: application/json' \
      -d '{"email":"user@example.com","password":"Passw0rd!","full_name":"Иван Иванов","role":"tenant"}'
 ```
