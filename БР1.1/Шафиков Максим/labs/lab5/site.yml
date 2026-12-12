@@ -1,0 +1,199 @@
+---
+- name: Configure the Job Search API server
+  hosts: jobsearch
+  become: true
+  vars:
+    jobsearch_dir: /opt/jobsearch
+    jobsearch_repository: https://github.com/MrAmfix/ITMO-ACS-Backend-2026-A.git
+    jobsearch_branch: hw4-lab2-hw5-lab3
+    jobsearch_server_name: "{{ ansible_host }}"
+    lab4_dir: "{{ playbook_dir }}/../lab4"
+
+  tasks:
+    - name: Validate the Nginx server name
+      ansible.builtin.assert:
+        that:
+          - jobsearch_server_name is match('^[a-zA-Z0-9][a-zA-Z0-9.-]*$')
+
+    - name: Install system packages
+      ansible.builtin.apt:
+        name:
+          - curl
+          - docker.io
+          - docker-compose-v2
+          - git
+          - nginx
+          - openssl
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Enable and start Docker and Nginx
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop:
+        - docker
+        - nginx
+
+    - name: Create the application group
+      ansible.builtin.group:
+        name: jobsearch
+        system: true
+
+    - name: Create the application user with Docker access
+      ansible.builtin.user:
+        name: jobsearch
+        group: jobsearch
+        groups: docker
+        append: true
+        system: true
+        create_home: true
+        home: /var/lib/jobsearch
+
+    - name: Create the application directory
+      ansible.builtin.file:
+        path: "{{ jobsearch_dir }}"
+        state: directory
+        owner: root
+        group: jobsearch
+        mode: "0750"
+
+    - name: Create the deployment lock file
+      ansible.builtin.copy:
+        content: ""
+        dest: "{{ jobsearch_dir }}/.deploy.lock"
+        force: false
+        owner: jobsearch
+        group: jobsearch
+        mode: "0600"
+
+    - name: Install the Compose configuration
+      ansible.builtin.copy:
+        src: "{{ lab4_dir }}/compose.yaml"
+        dest: "{{ jobsearch_dir }}/compose.yaml"
+        owner: root
+        group: jobsearch
+        mode: "0640"
+      register: jobsearch_compose
+
+    - name: Install the deployment script
+      ansible.builtin.copy:
+        content: "{{ lookup('ansible.builtin.file', lab4_dir + '/deploy.sh', rstrip=false) | replace('Host: 77.105.135.190', 'Host: ' + jobsearch_server_name) }}"
+        dest: "{{ jobsearch_dir }}/deploy.sh"
+        owner: root
+        group: jobsearch
+        mode: "0750"
+        validate: /usr/bin/bash -n %s
+
+    - name: Check whether the runtime environment exists
+      ansible.builtin.stat:
+        path: "{{ jobsearch_dir }}/.env"
+      register: jobsearch_environment
+
+    - name: Generate the runtime environment on the server
+      when: not jobsearch_environment.stat.exists
+      no_log: true
+      block:
+        - name: Generate two independent secrets
+          ansible.builtin.command: openssl rand -hex 32
+          loop:
+            - POSTGRES_PASSWORD
+            - JWT_SECRET
+          register: jobsearch_secrets
+          changed_when: false
+
+        - name: Save the runtime environment
+          ansible.builtin.copy:
+            dest: "{{ jobsearch_dir }}/.env"
+            content: |
+              {% for secret in jobsearch_secrets.results %}
+              {{ secret.item }}={{ secret.stdout }}
+              {% endfor %}
+            force: false
+            owner: root
+            group: jobsearch
+            mode: "0640"
+
+    - name: Restrict access to the runtime environment
+      ansible.builtin.file:
+        path: "{{ jobsearch_dir }}/.env"
+        state: file
+        owner: root
+        group: jobsearch
+        mode: "0640"
+
+    - name: Install the Nginx site
+      ansible.builtin.copy:
+        content: "{{ lookup('ansible.builtin.file', lab4_dir + '/nginx-jobsearch.conf', rstrip=false) | replace('server_name 77.105.135.190;', 'server_name ' + jobsearch_server_name + ';') }}"
+        dest: /etc/nginx/sites-available/jobsearch
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload Nginx
+
+    - name: Enable the Nginx site
+      ansible.builtin.file:
+        src: /etc/nginx/sites-available/jobsearch
+        dest: /etc/nginx/sites-enabled/jobsearch
+        state: link
+      notify: Reload Nginx
+
+    - name: Validate Nginx before deploying
+      ansible.builtin.command: nginx -t
+      changed_when: false
+
+    - name: Apply Nginx changes before checking the application
+      ansible.builtin.meta: flush_handlers
+
+    - name: Create the application checkout directory
+      ansible.builtin.file:
+        path: "{{ jobsearch_dir }}/manual"
+        state: directory
+        owner: jobsearch
+        group: jobsearch
+        mode: "0750"
+
+    - name: Fetch the deployment branch
+      become_user: jobsearch
+      ansible.builtin.git:
+        repo: "{{ jobsearch_repository }}"
+        dest: "{{ jobsearch_dir }}/manual"
+        version: "{{ jobsearch_branch }}"
+        single_branch: true
+      register: jobsearch_checkout
+
+    - name: Read the running API image tag
+      ansible.builtin.command:
+        argv:
+          - docker
+          - ps
+          - --filter
+          - name=^/jobsearch-api-1$
+          - --format
+          - '{% raw %}{{.Image}}{% endraw %}'
+      register: jobsearch_running_api
+      changed_when: false
+
+    - name: Deploy when the API revision or Compose configuration changes
+      become_user: jobsearch
+      ansible.builtin.command:
+        argv:
+          - "{{ jobsearch_dir }}/deploy.sh"
+          - "{{ jobsearch_dir }}/manual"
+        chdir: "{{ jobsearch_dir }}"
+      when: jobsearch_compose.changed or jobsearch_running_api.stdout != 'jobsearch-api:' + jobsearch_checkout.after
+
+    - name: Verify that the API responds through Nginx
+      ansible.builtin.uri:
+        url: http://127.0.0.1/v1/skills
+        headers:
+          Host: "{{ jobsearch_server_name }}"
+        status_code: 200
+
+  handlers:
+    - name: Reload Nginx
+      ansible.builtin.systemd_service:
+        name: nginx
+        state: reloaded
