@@ -5,9 +5,9 @@ export const options = {
   scenarios: {
     booking: {
       executor: 'constant-arrival-rate',
-      rate: 5,
+      rate: Number(__ENV.RATE || 5),
       timeUnit: '1s',
-      duration: '1m',
+      duration: __ENV.DURATION || '1m',
       preAllocatedVUs: 10,
       maxVUs: 30,
     },
@@ -34,7 +34,7 @@ export function setup() {
 
 export default function booking(data) {
   const headers = { Authorization: `Bearer ${data.token}`, 'Content-Type': 'application/json' };
-  const list = http.get(`${base}/api/restaurants?cuisine=русская&limit=5`, { headers });
+  const list = http.get(`${base}/api/restaurants?cuisine=${encodeURIComponent("русская")}&limit=5`, { headers });
   check(list, { 'list 200': (res) => res.status === 200 });
   const history = http.get(`${base}/api/bookings/my`, { headers });
   check(history, { 'history 200': (res) => res.status === 200 });

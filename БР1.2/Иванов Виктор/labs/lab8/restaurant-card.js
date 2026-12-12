@@ -5,9 +5,9 @@ export const options = {
   scenarios: {
     card: {
       executor: 'constant-arrival-rate',
-      rate: 40,
+      rate: Number(__ENV.RATE || 40),
       timeUnit: '1s',
-      duration: '1m',
+      duration: __ENV.DURATION || '1m',
       preAllocatedVUs: 20,
       maxVUs: 80,
     },

@@ -1,0 +1,244 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: lab8-prometheus
+  namespace: tablereserve
+data:
+  prometheus.yml: "global:\n  scrape_interval: 10s\nscrape_configs:\n  - job_name:\
+    \ prometheus\n    static_configs:\n      - targets: [\"localhost:9090\"]\n  -\
+    \ job_name: node\n    static_configs:\n      - targets: [\"node-exporter:9100\"\
+    ]\n  - job_name: services\n    static_configs:\n      - targets: [\"gateway:80\"\
+    , \"auth:3001\", \"restaurants:3002\", \"bookings:3003\", \"reviews:3004\", \"\
+    notifications:3005\"]\n"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: lab8-grafana-datasources
+  namespace: tablereserve
+data:
+  datasources.yaml: "apiVersion: 1\ndatasources:\n  - name: Prometheus\n    uid: prometheus\n\
+    \    type: prometheus\n    access: proxy\n    url: http://lab8-prometheus:9090\n\
+    \    isDefault: true\n"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: lab8-grafana-provider
+  namespace: tablereserve
+data:
+  provider.yaml: "apiVersion: 1\nproviders:\n  - name: lab8\n    type: file\n    options:\n\
+    \      path: /var/lib/grafana/dashboards\n"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: lab8-dashboard
+  namespace: tablereserve
+data:
+  lab8.json: '{"uid": "lab8-load", "title": "TableReserve — нагрузка Kubernetes",
+    "schemaVersion": 39, "timezone": "browser", "refresh": "10s", "time": {"from":
+    "now-15m", "to": "now"}, "panels": [{"id": 1, "title": "CPU узла, %", "type":
+    "timeseries", "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8}, "datasource": {"type":
+    "prometheus", "uid": "prometheus"}, "targets": [{"expr": "100 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[2m]))
+    * 100", "refId": "A", "legendFormat": "{{service}} {{instance}}"}]}, {"id": 2,
+    "title": "RAM доступно, %", "type": "timeseries", "gridPos": {"x": 12, "y": 0,
+    "w": 12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets":
+    [{"expr": "100 * node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes",
+    "refId": "A", "legendFormat": "{{service}} {{instance}}"}]}, {"id": 3, "title":
+    "Запросы в секунду", "type": "timeseries", "gridPos": {"x": 0, "y": 8, "w": 12,
+    "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets":
+    [{"expr": "sum by (service) (rate(http_request_duration_seconds_count[1m]))",
+    "refId": "A", "legendFormat": "{{service}} {{instance}}"}]}, {"id": 4, "title":
+    "Время ответа p95, с", "type": "timeseries", "gridPos": {"x": 12, "y": 8, "w":
+    12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets":
+    [{"expr": "histogram_quantile(0.95, sum by (le, service) (rate(http_request_duration_seconds_bucket[1m])))",
+    "refId": "A", "legendFormat": "{{service}} {{instance}}"}]}, {"id": 5, "title":
+    "Процессы: память, MiB", "type": "timeseries", "gridPos": {"x": 0, "y": 16, "w":
+    12, "h": 8}, "datasource": {"type": "prometheus", "uid": "prometheus"}, "targets":
+    [{"expr": "process_resident_memory_bytes / 1048576", "refId": "A", "legendFormat":
+    "{{service}} {{instance}}"}]}, {"id": 6, "title": "HTTP 5xx в секунду", "type":
+    "timeseries", "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8}, "datasource": {"type":
+    "prometheus", "uid": "prometheus"}, "targets": [{"expr": "sum by (service) (rate(http_request_duration_seconds_count{status=~\"5..\"}[1m]))",
+    "refId": "A", "legendFormat": "{{service}} {{instance}}"}]}]}'
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lab8-prometheus
+  namespace: tablereserve
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: lab8-prometheus
+  template:
+    metadata:
+      labels:
+        app: lab8-prometheus
+    spec:
+      containers:
+      - name: lab8-prometheus
+        image: prom/prometheus:v2.55.1
+        ports:
+        - containerPort: 9090
+        resources:
+          requests:
+            cpu: 30m
+            memory: 64Mi
+          limits:
+            memory: 320Mi
+        volumeMounts:
+        - name: config
+          mountPath: /etc/prometheus/prometheus.yml
+          subPath: prometheus.yml
+        args:
+        - --config.file=/etc/prometheus/prometheus.yml
+        - --storage.tsdb.retention.time=1d
+      volumes:
+      - name: config
+        configMap:
+          name: lab8-prometheus
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: lab8-prometheus
+  namespace: tablereserve
+spec:
+  selector:
+    app: lab8-prometheus
+  ports:
+  - port: 9090
+    targetPort: 9090
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: node-exporter
+  namespace: tablereserve
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: node-exporter
+  template:
+    metadata:
+      labels:
+        app: node-exporter
+    spec:
+      containers:
+      - name: node-exporter
+        image: prom/node-exporter:v1.8.2
+        ports:
+        - containerPort: 9100
+        resources:
+          requests:
+            cpu: 30m
+            memory: 64Mi
+          limits:
+            memory: 320Mi
+        volumeMounts:
+        - name: proc
+          mountPath: /host/proc
+          readOnly: true
+        - name: sys
+          mountPath: /host/sys
+          readOnly: true
+        - name: root
+          mountPath: /rootfs
+          readOnly: true
+        args:
+        - --path.procfs=/host/proc
+        - --path.sysfs=/host/sys
+        - --path.rootfs=/rootfs
+      volumes:
+      - name: proc
+        hostPath:
+          path: /proc
+      - name: sys
+        hostPath:
+          path: /sys
+      - name: root
+        hostPath:
+          path: /
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: node-exporter
+  namespace: tablereserve
+spec:
+  selector:
+    app: node-exporter
+  ports:
+  - port: 9100
+    targetPort: 9100
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lab8-grafana
+  namespace: tablereserve
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: lab8-grafana
+  template:
+    metadata:
+      labels:
+        app: lab8-grafana
+    spec:
+      containers:
+      - name: lab8-grafana
+        image: grafana/grafana:11.3.0
+        ports:
+        - containerPort: 3000
+          hostPort: 3006
+          hostIP: 127.0.0.1
+        resources:
+          requests:
+            cpu: 30m
+            memory: 64Mi
+          limits:
+            memory: 320Mi
+        volumeMounts:
+        - name: lab8-grafana-datasources
+          mountPath: /etc/grafana/provisioning/datasources
+        - name: lab8-grafana-provider
+          mountPath: /etc/grafana/provisioning/dashboards
+        - name: lab8-dashboard
+          mountPath: /var/lib/grafana/dashboards
+        env:
+        - name: GF_SECURITY_ADMIN_USER
+          value: admin
+        - name: GF_SECURITY_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: lab8-grafana
+              key: password
+      volumes:
+      - name: lab8-grafana-datasources
+        configMap:
+          name: lab8-grafana-datasources
+      - name: lab8-grafana-provider
+        configMap:
+          name: lab8-grafana-provider
+      - name: lab8-dashboard
+        configMap:
+          name: lab8-dashboard
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: lab8-grafana
+  namespace: tablereserve
+spec:
+  selector:
+    app: lab8-grafana
+  ports:
+  - port: 3000
+    targetPort: 3000
+
+

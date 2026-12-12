@@ -5,9 +5,9 @@ export const options = {
   scenarios: {
     search: {
       executor: 'constant-arrival-rate',
-      rate: 30,
+      rate: Number(__ENV.RATE || 30),
       timeUnit: '1s',
-      duration: '1m',
+      duration: __ENV.DURATION || '1m',
       preAllocatedVUs: 20,
       maxVUs: 50,
     },
@@ -21,7 +21,7 @@ export const options = {
 const base = __ENV.BASE_URL || 'http://localhost:8080';
 
 export default function search() {
-  const response = http.get(`${base}/api/restaurants?city=Санкт-Петербург&limit=20`);
+  const response = http.get(`${base}/api/restaurants?city=${encodeURIComponent("Санкт-Петербург")}&limit=20`);
   check(response, { 'search 200': (res) => res.status === 200 });
   sleep(0.1);
 }
