@@ -35,18 +35,26 @@ kustomize, kubeconform, newman, k6, Argo CD 3.6 (GitOps).
 
 #figure(
   ```
-  push в любую ветку / PR                       push в ветку deploy
-  ┌────────────────────────────────────────┐    ┌───────────────────────────────────────┐
-  │ test       go vet + go test -race (×5) │    │ images  amd64+arm64 → GHCR            │
-  │ manifests  kustomize | kubeconform     │ ─► │         backend-rental-*:sha-<commit> │
-  │ e2e        kind в CI → deploy-app.sh → │    │ gitops  yq: теги в overlays/gitops    │
-  │            version == sha → newman →   │    │         → commit → git push           │
-  │            k6 smoke                    │    └──────────────────┬────────────────────┘
-  └────────────────────────────────────────┘                       │ опрос git
-                                                   ┌───────────────▼──────────────┐
-                                                   │ Argo CD: sync, prune,        │
-                                                   │ selfHeal → namespace rental  │
-                                                   └──────────────────────────────┘
+  push в любую ветку / PR
+  ┌──────────────────────────────────────────┐
+  │ test       gofmt, vet, test -race (×5)   │
+  │ manifests  kustomize | kubeconform       │
+  │ e2e        kind → deploy-app.sh →        │
+  │            /health version == sha →      │
+  │            newman → k6 smoke             │
+  └─────────────────────┬────────────────────┘
+                        │ только push в deploy
+  ┌─────────────────────▼────────────────────┐
+  │ images   amd64 + arm64 → GHCR            │
+  │          backend-rental-*:sha-<commit>   │
+  │ gitops   yq: теги в overlays/gitops      │
+  │          → commit → git push             │
+  └─────────────────────┬────────────────────┘
+                        │ опрос git (60 с)
+  ┌─────────────────────▼────────────────────┐
+  │ Argo CD: sync, prune, selfHeal           │
+  │ → namespace rental                       │
+  └──────────────────────────────────────────┘
   ```,
   caption: [Пайплайн `.github/workflows/k8s-cicd.yml`],
   kind: image,
@@ -63,9 +71,11 @@ Job `test` (matrix по пяти сервисам): `gofmt`, `go vet`, `go test 
 
 ```
 $ kubectl kustomize overlays/local | kubeconform -strict -summary
-Summary: 23 resources found parsing stdin - Valid: 23, Invalid: 0, Errors: 0, Skipped: 0
+Summary: 23 resources found parsing stdin -
+         Valid: 23, Invalid: 0, Errors: 0, Skipped: 0
 $ kubectl kustomize overlays/gitops | kubeconform -strict -summary
-Summary: 23 resources found parsing stdin - Valid: 23, Invalid: 0, Errors: 0, Skipped: 0
+Summary: 23 resources found parsing stdin -
+         Valid: 23, Invalid: 0, Errors: 0, Skipped: 0
 ```
 
 == Пробный деплой в одноразовый кластер
@@ -81,6 +91,18 @@ Job `e2e` поднимает кластер kind прямо на раннере 
   ненулевой код и job падает.
 
 При падении job выводит состояние подов, `describe` и логи сервисов.
+
+Первый прогон на GitHub (push рабочей ветки, коммит `d90bb03`) — все проверки зелёные, 5 мин 5 с;
+job'ы публикации образов и обновления тегов на этой ветке ожидаемо пропущены:
+
+#shot(image("img/hw8-ci-run.png"), [Прогон `k8s-cicd.yml` в GitHub Actions: тесты, манифесты, пробный деплой (3 мин 45 с)])
+
+```
+/health   {"service":"api-gateway","status":"ok","version":"sha-d90bb03"}
+newman    requests 28 / failed 0, assertions 32 / failed 0
+k6 smoke  checks 100.00% (132), http_req_failed 0.00%
+          p95: read 3.25ms, write 3.05ms, auth 144.69ms
+```
 
 ```yaml
 - uses: helm/kind-action@v1.15.2
@@ -140,7 +162,32 @@ ignoreDifferences:              # число реплик задаёт HPA (ЛР
 - секреты в git не хранятся: `app-secrets` создаётся скриптом (в облаке — Lockbox, ДЗ7);
 - метрики Argo CD собирает Prometheus из ЛР7 (ServiceMonitor).
 
-ARGOCD_SECTION
+#shot(image("img/hw8-argocd-tree.png"), [Приложение `rental` в Argo CD: Synced / Healthy, 23 ресурса из git])
+
+Для демонстрации на локальном стенде приложение указывает на рабочую ветку и overlay `local`
+(образы загружены в kind): `REVISION=<ветка> OVERLAY=local ./argocd/install.sh`. Overlay
+`gitops` с образами из GHCR начнёт работать после первого push в `deploy`. Проверены три сценария.
+
+*Дрейф конфигурации (selfHeal).* Ручная правка в обход git возвращается автоматически:
+
+```
+12:23:53 kubectl -n rental set image deploy/api-gateway \
+           api-gateway=rental/api-gateway:v2
+12:23:54 Argo CD: Synced -> OutOfSync
+12:23:55 Argo CD: Partial sync operation to d90bb03 succeeded
+                  # образ снова lab7
+12:23:56 Argo CD: OutOfSync -> Synced
+```
+
+*Выкатка через git.* Коммит `d23eed0` меняет тег api-gateway в overlay на `v2`. Без каких-либо
+команд к кластеру через 135 с `/health` отвечает `"version": "v2"`. Время складывается из
+опроса git (`timeout.reconciliation: 60s` плюс случайная задержка) и rolling update. В облаке
+webhook GitHub сократит его до нескольких секунд.
+
+*Откат.* `git revert` (`110e098`): через 40 с снова работает `lab7`. Каждая синхронизация
+видна в истории приложения с коммитом, автором и временем:
+
+#shot(image("img/hw8-argocd-history.png"), [История синхронизаций: исходное состояние → v2 → откат через `git revert`])
 
 = Откат
 
