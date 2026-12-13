@@ -1,0 +1,202 @@
+# ДЗ8: CI/CD сервиса аренды для Kubernetes (GitOps, pull-модель).
+#
+#   любая ветка / PR:  тесты → проверка манифестов (kustomize + kubeconform) →
+#                      пробный деплой в одноразовый кластер kind внутри CI →
+#                      Postman-коллекция (newman, ДЗ9) и k6 smoke (ДЗ10) против него
+#   ветка deploy:      + multi-arch образы (amd64/arm64) в GHCR с тегом sha-<commit> →
+#                      коммит новых тегов в overlay gitops → Argo CD в кластере видит
+#                      изменение в git и выкатывает его сам (у CI нет доступа к кластеру)
+#
+# Откат — git revert коммита «deploy(k8s): …»: Argo CD вернёт предыдущие теги.
+name: "ДЗ8: CI/CD в Kubernetes"
+
+on:
+  push:
+    paths: &paths
+      - "БР1.1/Субботин Александр/labs/lab4-5/*-service/**"
+      - "БР1.1/Субботин Александр/labs/lab4-5/api-gateway/**"
+      - "БР1.2/Субботин Александр/labs/lab7/k8s/**"
+      - "БР1.2/Субботин Александр/labs/lab7/scripts/**"
+      - "БР1.2/Субботин Александр/homeworks/hw9/postman/**"
+      - "БР1.2/Субботин Александр/homeworks/hw10/k6/**"
+      - "!**/*.md"
+      - ".github/workflows/k8s-cicd.yml"
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: k8s-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP_DIR: "БР1.1/Субботин Александр/labs/lab4-5"
+  K8S_DIR: "БР1.2/Субботин Александр/labs/lab7"
+  POSTMAN_DIR: "БР1.2/Субботин Александр/homeworks/hw9/postman"
+  K6_DIR: "БР1.2/Субботин Александр/homeworks/hw10/k6"
+  KUBECONFORM_VERSION: v0.8.0
+
+jobs:
+  test:
+    name: test (${{ matrix.service }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [user-service, property-service, booking-service, chat-service, api-gateway]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: ${{ env.APP_DIR }}/${{ matrix.service }}/go.mod
+          cache-dependency-path: ${{ env.APP_DIR }}/${{ matrix.service }}/go.sum
+      - name: go vet + go test
+        working-directory: ${{ env.APP_DIR }}/${{ matrix.service }}
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+          go vet ./...
+          go test -race -count=1 ./...
+
+  manifests:
+    name: манифесты (kustomize + kubeconform)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - name: установить kubeconform
+        run: |
+          curl -sSfL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin kubeconform
+      - name: kustomize build | kubeconform
+        working-directory: ${{ env.K8S_DIR }}/k8s
+        run: |
+          for overlay in overlays/local overlays/gitops; do
+            echo "::group::$overlay"
+            kubectl kustomize "$overlay" | kubeconform -strict -summary -output pretty
+            echo "::endgroup::"
+          done
+
+  e2e:
+    name: пробный деплой в kind + newman + k6 smoke
+    needs: [test, manifests]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: версия сборки
+        run: echo "APP_VERSION=sha-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - uses: helm/kind-action@v1.15.2
+        with:
+          cluster_name: rental
+
+      - name: сборка образов и kind load
+        working-directory: ${{ env.K8S_DIR }}
+        run: TAG=lab7 BUILD_V2=0 ./scripts/build-images.sh
+
+      - name: деплой приложения (те же манифесты, что в ЛР7)
+        working-directory: ${{ env.K8S_DIR }}
+        run: ./scripts/deploy-app.sh
+
+      - name: доступ к api-gateway
+        run: |
+          kubectl -n rental port-forward svc/api-gateway 8080:8080 > /tmp/port-forward.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:8080/health && break; sleep 1; done
+          echo
+          version=$(curl -sf http://localhost:8080/health | jq -r .version)
+          echo "версия в кластере: $version"
+          test "$version" = "$APP_VERSION"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Postman-коллекция (newman)
+        run: |
+          npx --yes newman@6 run "$POSTMAN_DIR/rental.postman_collection.json" \
+            -e "$POSTMAN_DIR/local.postman_environment.json" --reporters cli
+
+      - uses: grafana/setup-k6-action@v1.3.0
+
+      - name: k6 smoke
+        working-directory: ${{ env.K6_DIR }}
+        run: k6 run -e PROFILE=smoke -e BASE_URL=http://localhost:8080 -e SUMMARY_DIR="$RUNNER_TEMP" rental.js
+
+      - name: диагностика
+        if: failure()
+        run: |
+          kubectl get pods -A -o wide
+          kubectl -n rental describe pods | tail -n 80
+          for d in user-service property-service booking-service chat-service api-gateway; do
+            echo "::group::logs $d"; kubectl -n rental logs deploy/$d --all-containers --tail=50 || true; echo "::endgroup::"
+          done
+
+  images:
+    name: образ ${{ matrix.service }} → GHCR (amd64 + arm64)
+    needs: e2e
+    if: github.event_name == 'push' && github.ref == 'refs/heads/deploy'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        service: [user-service, property-service, booking-service, chat-service, api-gateway]
+    steps:
+      - uses: actions/checkout@v6
+      - name: имя и тег
+        run: |
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/backend-rental-${{ matrix.service }}" >> "$GITHUB_ENV"
+          echo "TAG=sha-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Go кросс-компилирует (FROM --platform=$BUILDPLATFORM), поэтому arm64 собирается без эмуляции
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: ${{ env.APP_DIR }}/${{ matrix.service }}
+          platforms: linux/amd64,linux/arm64
+          build-args: APP_VERSION=${{ env.TAG }}
+          tags: ${{ env.IMAGE }}:${{ env.TAG }}
+          push: true
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  gitops:
+    name: новые теги → git (Argo CD выкатит)
+    needs: images
+    if: github.event_name == 'push' && github.ref == 'refs/heads/deploy'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    # коммиты тегов не должны обгонять друг друга
+    concurrency:
+      group: k8s-gitops
+      cancel-in-progress: false
+    environment:
+      name: kubernetes
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: deploy
+      - name: обновить теги в overlays/gitops
+        working-directory: ${{ env.K8S_DIR }}/k8s/overlays/gitops
+        run: |
+          export TAG="sha-${GITHUB_SHA::7}"
+          for s in user-service property-service booking-service chat-service api-gateway; do
+            S="$s" yq -i '(.images[] | select(.name == "rental/" + strenv(S))).newTag = strenv(TAG)' kustomization.yaml
+          done
+          git diff --stat
+      - name: commit + push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "deploy(k8s): sha-${GITHUB_SHA::7}" || { echo "теги не изменились"; exit 0; }
+          # коммит от GITHUB_TOKEN не запускает workflow заново — цикла нет
+          for i in 1 2 3; do git pull --rebase origin deploy && git push origin HEAD:deploy && exit 0; sleep 5; done
+          exit 1

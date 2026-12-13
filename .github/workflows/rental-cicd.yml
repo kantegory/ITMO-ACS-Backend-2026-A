@@ -9,7 +9,8 @@
 #            smoke-тест через nginx
 #
 # Secrets репозитория:  SSH_HOST, SSH_USER, SSH_PRIVATE_KEY, (опц.) SSH_PORT, SSH_KNOWN_HOSTS
-# Variables:            PUBLIC_URL (http://<ip или домен>), (опц.) DEPLOY_PATH, NGINX_SERVER_NAME
+# Variables:            PUBLIC_URL (http://<ip или домен>), (опц.) DEPLOY_PATH, NGINX_SERVER_NAME,
+#                       (опц.) VPS_DEPLOY=off — пропускать деплой на ВМ
 name: "ДЗ6: CI/CD rental"
 
 on:
@@ -121,7 +122,8 @@ jobs:
   deploy:
     name: deploy → server
     needs: build
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/deploy')
+    # vars.VPS_DEPLOY=off — выключить деплой на ВМ (сервер недоступен), CI при этом работает
+    if: vars.VPS_DEPLOY != 'off' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/deploy'))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -169,7 +171,8 @@ jobs:
       - name: rsync проекта на сервер
         run: |
           rsync -az --delete \
-            --exclude '.env' --exclude '*/service' --exclude 'docker-compose.local.yaml' --exclude 'docs/' \
+            --exclude '/.env' --exclude '/*/service' --exclude '/docker-compose.local.yaml' \
+            --exclude '/docs/' --exclude '/.local-demo/' \
             "$APP_DIR/" "target:$DEPLOY_PATH/"
 
       - name: nginx (если задан NGINX_SERVER_NAME)
