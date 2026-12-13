@@ -1,0 +1,80 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: lab8-prometheus, namespace: lab7}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: lab8-prometheus-kubelet}
+rules:
+  - apiGroups: [""]
+    resources: ["nodes/metrics"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: lab8-prometheus-kubelet}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: lab8-prometheus-kubelet}
+subjects:
+  - {kind: ServiceAccount, name: lab8-prometheus, namespace: lab7}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: lab8-kube-state, namespace: lab7}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: lab8-kube-state, namespace: lab7}
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["list", "watch"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: lab8-kube-state, namespace: lab7}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: lab8-kube-state}
+subjects:
+  - {kind: ServiceAccount, name: lab8-kube-state, namespace: lab7}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: lab8-kube-state, namespace: lab7}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: lab8-kube-state}
+  template:
+    metadata:
+      labels: {app: lab8-kube-state}
+    spec:
+      serviceAccountName: lab8-kube-state
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: metrics
+          image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.19.1
+          args: ["--namespaces=lab7", "--resources=deployments,horizontalpodautoscalers"]
+          ports:
+            - {name: metrics, containerPort: 8080}
+          readinessProbe:
+            tcpSocket: {port: metrics}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 15m, memory: 32Mi}
+            limits: {memory: 96Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: lab8-kube-state, namespace: lab7}
+spec:
+  selector: {app: lab8-kube-state}
+  ports:
+    - {name: metrics, port: 8080, targetPort: metrics}

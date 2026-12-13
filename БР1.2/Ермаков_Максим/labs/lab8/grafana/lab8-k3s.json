@@ -1,0 +1,648 @@
+{
+  "uid": "lab8-k3s",
+  "title": "ЛР8 · Нагрузка и масштабирование",
+  "description": "k6, CPU и память K3s, готовые реплики Gateway и HPA.",
+  "schemaVersion": 40,
+  "version": 1,
+  "tags": [
+    "lab8",
+    "k6",
+    "k3s"
+  ],
+  "timezone": "Europe/Moscow",
+  "refresh": "",
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Поток запросов",
+      "description": "Фактические запросы к API из выбранного прогона, без setup.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lab7-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(k6_http_reqs_total{phase=\"$phase\",scenario!=\"\"}[45s]))",
+          "legendFormat": "Запросы к API",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "lab7-prometheus"
+          },
+          "range": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Ошибки HTTP с начала прогона",
+      "description": "Накопленная доля неожиданных статусов и сетевых ошибок. Проверки тела отдельно учитываются в сводке k6.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lab7-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: %",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "lineInterpolation": "linear",
+            "axisSoftMax": 1
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "100 * (sum(last_over_time(k6_http_reqs_total{phase=\"$phase\",scenario!=\"\",expected_response=\"false\"}[30m])) or 0 * sum(last_over_time(k6_http_reqs_total{phase=\"$phase\",scenario!=\"\"}[30m]))) / sum(last_over_time(k6_http_reqs_total{phase=\"$phase\",scenario!=\"\"}[30m]))",
+          "legendFormat": "Ошибки HTTP",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "lab7-prometheus"
+          },
+          "range": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Задержка карточки ресторана",
+      "description": "Перцентили за скользящее окно 60 с. Для сравнения каждого этапа использован исходный CSV.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lab7-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "1000 * histogram_quantile(0.95,sum(rate(k6_http_req_duration_seconds{phase=\"$phase\",name=\"GET /restaurants/{id}\"}[60s])))",
+          "legendFormat": "p95",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "lab7-prometheus"
+          },
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "expr": "1000 * histogram_quantile(0.99,sum(rate(k6_http_req_duration_seconds{phase=\"$phase\",name=\"GET /restaurants/{id}\"}[60s])))",
+          "legendFormat": "p99",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "lab7-prometheus"
+          },
+          "range": true,
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Реплики Gateway",
+      "description": "Готовые поды и целевое число реплик HPA для Gateway.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lab7-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 7,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "lineInterpolation": "stepAfter"
+          },
+          "max": 3
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "max(kube_deployment_status_replicas_ready{namespace=\"lab7\",deployment=\"api-gateway\"})",
+          "legendFormat": "Готовые поды",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "lab7-prometheus"
+          },
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "expr": "max(kube_horizontalpodautoscaler_status_desired_replicas{namespace=\"lab7\",horizontalpodautoscaler=\"api-gateway\"}) > 0",
+          "legendFormat": "Цель HPA",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "lab7-prometheus"
+          },
+          "range": true,
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "CPU Gateway и сервисов",
+      "description": "Потребление каждого пода в миллиядрах. В HPA процент берётся от requests.cpu контейнера.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lab7-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix:m",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "1000 * sum by (pod)(rate(pod_cpu_usage_seconds_total{namespace=\"lab7\",pod=~\"api-gateway-.*\"}[60s]))",
+          "legendFormat": "{{pod}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "lab7-prometheus"
+          },
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "expr": "1000 * sum(rate(pod_cpu_usage_seconds_total{namespace=\"lab7\",pod=~\"catalog-service-.*\"}[60s]))",
+          "legendFormat": "Catalog",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "lab7-prometheus"
+          },
+          "range": true,
+          "refId": "B"
+        },
+        {
+          "expr": "1000 * sum(rate(pod_cpu_usage_seconds_total{namespace=\"lab7\",pod=~\"postgres-[0-9]+\"}[60s]))",
+          "legendFormat": "PostgreSQL",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "lab7-prometheus"
+          },
+          "range": true,
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "CPU узла",
+      "description": "Нагрузка одного узла в процентах от 2 vCPU.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lab7-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 15,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "100 * max(rate(node_cpu_usage_seconds_total{job=\"lab8-kubelet\"}[60s])) / 2",
+          "legendFormat": "Узел K3s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "lab7-prometheus"
+          },
+          "range": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Память Gateway",
+      "description": "Фактический working set каждого пода.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lab7-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "pod_memory_working_set_bytes{namespace=\"lab7\",pod=~\"api-gateway-.*\"}",
+          "legendFormat": "{{pod}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "lab7-prometheus"
+          },
+          "range": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Память узла",
+      "description": "Фактический working set узла.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lab7-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 23,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "node_memory_working_set_bytes{job=\"lab8-kubelet\"}",
+          "legendFormat": "Узел K3s",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "lab7-prometheus"
+          },
+          "range": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "CPU throttling Gateway",
+      "description": "Доля периодов, в которых контейнер исчерпал квоту CPU. Значение появляется при заданной квоте.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lab7-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "100 * sum by(pod)(rate(container_cpu_cfs_throttled_periods_total{job=\"lab8-gateway-cpu\"}[60s])) / sum by(pod)(rate(container_cpu_cfs_periods_total{job=\"lab8-gateway-cpu\"}[60s]))",
+          "legendFormat": "{{pod}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "lab7-prometheus"
+          },
+          "range": true,
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Пропущенные итерации",
+      "description": "Итерации, которые k6 не успел запустить. Причину сверяют с загрузкой сервера и VU.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "lab7-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 30,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum(increase(k6_dropped_iterations_total{phase=\"$phase\"}[60s])) or 0 * sum(rate(k6_http_reqs_total{phase=\"$phase\",scenario!=\"\"}[60s]))",
+          "legendFormat": "Пропуски за минуту",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "lab7-prometheus"
+          },
+          "range": true,
+          "refId": "A"
+        }
+      ]
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "phase",
+        "label": "Прогон",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "lab7-prometheus"
+        },
+        "query": {
+          "query": "label_values(k6_http_reqs_total,phase)",
+          "refId": "StandardVariableQuery"
+        },
+        "definition": "label_values(k6_http_reqs_total,phase)",
+        "refresh": 2,
+        "includeAll": false,
+        "multi": false,
+        "current": {
+          "text": "before-load",
+          "value": "before-load"
+        },
+        "options": []
+      }
+    ]
+  }
+}
