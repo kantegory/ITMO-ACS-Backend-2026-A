@@ -4,6 +4,8 @@ FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS builder
 
 ARG TARGETOS=linux
 ARG TARGETARCH
+# версия сборки (git sha в CI, тег образа в kind) — отдаётся в /health
+ARG APP_VERSION=dev
 ENV GOTOOLCHAIN=local
 
 WORKDIR /build
@@ -13,7 +15,7 @@ RUN go mod download
 
 COPY . .
 
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /app ./src/service
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=${APP_VERSION}" -o /app ./src/service
 
 FROM alpine:3.20
 

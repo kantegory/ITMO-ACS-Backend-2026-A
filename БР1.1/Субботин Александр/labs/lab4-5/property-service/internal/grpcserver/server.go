@@ -138,6 +138,21 @@ func timestampFromTime(t time.Time) *timestamppb.Timestamp {
 	return timestamppb.New(t)
 }
 
+// timeOfDay приводит колонку TIME к виду запроса "HH:MM": драйвер возвращает её как
+// "0000-01-01T14:00:00Z" — найдено при документировании API (ДЗ9).
+func timeOfDay(v *string) *string {
+	if v == nil || *v == "" {
+		return v
+	}
+	for _, layout := range []string{time.RFC3339, "15:04:05", "15:04"} {
+		if t, err := time.Parse(layout, *v); err == nil {
+			s := t.Format("15:04")
+			return &s
+		}
+	}
+	return v
+}
+
 func toProperty(p *model.Property) *pb.Property {
 	return &pb.Property{
 		Id:            p.ID,
@@ -155,8 +170,8 @@ func toProperty(p *model.Property) *pb.Property {
 		Beds:          int32PtrFromInt(p.Beds),
 		MaxGuests:     int32(p.MaxGuests),
 		AreaM2:        p.AreaM2,
-		CheckInTime:   p.CheckInTime,
-		CheckOutTime:  p.CheckOutTime,
+		CheckInTime:   timeOfDay(p.CheckInTime),
+		CheckOutTime:  timeOfDay(p.CheckOutTime),
 		Rules:         p.Rules,
 		Status:        p.Status,
 		CreatedAt:     timestampFromTime(p.CreatedAt),
@@ -257,9 +272,40 @@ func (s *PropertyServer) GetProperty(ctx context.Context, req *pb.GetPropertyReq
 	return toProperty(property), nil
 }
 
+// validateCreateProperty проверяет обязательные поля объявления: без неё сохранялись
+// записи с пустым названием, городом и нулевой ценой (найдено при документировании API, ДЗ9).
+func validateCreateProperty(req *pb.CreatePropertyRequest) error {
+	var missing []string
+	if strings.TrimSpace(req.Title) == "" {
+		missing = append(missing, "title")
+	}
+	if strings.TrimSpace(req.Description) == "" {
+		missing = append(missing, "description")
+	}
+	if strings.TrimSpace(req.PropertyType) == "" {
+		missing = append(missing, "property_type")
+	}
+	if strings.TrimSpace(req.City) == "" {
+		missing = append(missing, "city")
+	}
+	if req.PricePerNight <= 0 {
+		missing = append(missing, "price_per_night")
+	}
+	if req.MaxGuests <= 0 {
+		missing = append(missing, "max_guests")
+	}
+	if len(missing) > 0 {
+		return status.Error(codes.InvalidArgument, "invalid request: required fields: "+strings.Join(missing, ", "))
+	}
+	return nil
+}
+
 func (s *PropertyServer) CreateProperty(ctx context.Context, req *pb.CreatePropertyRequest) (*pb.Property, error) {
 	userID, err := userIDFromContext(ctx, s.jwtSecret)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateCreateProperty(req); err != nil {
 		return nil, err
 	}
 

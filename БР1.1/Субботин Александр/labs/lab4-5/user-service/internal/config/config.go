@@ -1,37 +1,44 @@
 package config
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
+	"strconv"
+	"time"
 
 	"github.com/joho/godotenv"
 )
 
 type Config struct {
-	Env       string
-	WebPort   string
-	DBHost    string
-	DBPort    string
-	DBUser    string
-	DBPass    string
-	DBName    string
-	DBSSLMode string
-	JWTSecret string
+	Env            string
+	WebPort        string
+	DBHost         string
+	DBPort         string
+	DBUser         string
+	DBPass         string
+	DBName         string
+	DBSSLMode      string
+	DBMaxOpenConns int
+	DBMaxIdleConns int
+	JWTSecret      string
 }
 
 func Load() (*Config, error) {
 	_ = godotenv.Load()
 
 	cfg := &Config{
-		Env:       getEnv("ENV", "local"),
-		WebPort:   getEnv("WEB_PORT", ":8081"),
-		DBHost:    getEnv("DB_HOST", "localhost"),
-		DBPort:    getEnv("DB_PORT", "5432"),
-		DBUser:    getEnv("DB_USER", "postgres"),
-		DBPass:    getEnv("DB_PASSWORD", "postgres"),
-		DBName:    getEnv("DB_NAME", "user_db"),
-		DBSSLMode: getEnv("DB_SSLMODE", "disable"),
-		JWTSecret: getEnv("JWT_SECRET", "supersecretkey"),
+		Env:            getEnv("ENV", "local"),
+		WebPort:        getEnv("WEB_PORT", ":8081"),
+		DBHost:         getEnv("DB_HOST", "localhost"),
+		DBPort:         getEnv("DB_PORT", "5432"),
+		DBUser:         getEnv("DB_USER", "postgres"),
+		DBPass:         getEnv("DB_PASSWORD", "postgres"),
+		DBName:         getEnv("DB_NAME", "user_db"),
+		DBSSLMode:      getEnv("DB_SSLMODE", "disable"),
+		DBMaxOpenConns: getEnvInt("DB_MAX_OPEN_CONNS", 10),
+		DBMaxIdleConns: getEnvInt("DB_MAX_IDLE_CONNS", 10),
+		JWTSecret:      getEnv("JWT_SECRET", "supersecretkey"),
 	}
 
 	return cfg, nil
@@ -49,4 +56,22 @@ func getEnv(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func getEnvInt(key string, fallback int) int {
+	if v, err := strconv.Atoi(os.Getenv(key)); err == nil && v > 0 {
+		return v
+	}
+	return fallback
+}
+
+// ConfigurePool ограничивает пул соединений с PostgreSQL. Без этого database/sql под
+// нагрузкой открывает соединения без ограничений (PostgreSQL: "too many clients already"),
+// а MaxIdleConns=2 по умолчанию заставляет закрывать и снова открывать их — каждое новое
+// соединение стоит PostgreSQL fork процесса. Найдено нагрузочным тестом (ЛР8).
+func (c *Config) ConfigurePool(db *sql.DB) {
+	db.SetMaxOpenConns(c.DBMaxOpenConns)
+	db.SetMaxIdleConns(c.DBMaxIdleConns)
+	db.SetConnMaxIdleTime(5 * time.Minute)
+	db.SetConnMaxLifetime(30 * time.Minute)
 }

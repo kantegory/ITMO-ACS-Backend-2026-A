@@ -72,6 +72,9 @@ func incomingHeaderMatcher(key string) (string, bool) {
 	return runtime.DefaultHeaderMatcher(key)
 }
 
+// version задаётся при сборке: -ldflags "-X main.version=..." (ARG APP_VERSION в Dockerfile)
+var version = "dev"
+
 func main() {
 	cfg, err := config.Load()
 	if err != nil {
@@ -106,7 +109,7 @@ func main() {
 	observability.RegisterDebugRoute(r)
 
 	r.GET("/health", func(c *gin.Context) {
-		c.JSON(200, gin.H{"status": "ok", "service": "api-gateway"})
+		c.JSON(200, gin.H{"status": "ok", "service": "api-gateway", "version": version})
 	})
 
 	r.GET("/swagger", func(c *gin.Context) {
@@ -116,6 +119,15 @@ func main() {
 		c.Data(http.StatusOK, "application/json; charset=utf-8", gatewaydocs.SwaggerJSON)
 	})
 	r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler, ginSwagger.URL("/swagger.json")))
+
+	// ДЗ9: документация всего публичного API (OpenAPI 3.0) — /api-docs
+	r.GET("/openapi.yaml", func(c *gin.Context) {
+		c.Data(http.StatusOK, "application/yaml; charset=utf-8", gatewaydocs.OpenAPIYAML)
+	})
+	r.GET("/api-docs", func(c *gin.Context) {
+		c.Redirect(http.StatusMovedPermanently, "/api-docs/index.html")
+	})
+	r.GET("/api-docs/*any", ginSwagger.WrapHandler(swaggerFiles.Handler, ginSwagger.URL("/openapi.yaml")))
 
 	proxy := func(targetBase string) gin.HandlerFunc {
 		return func(c *gin.Context) {

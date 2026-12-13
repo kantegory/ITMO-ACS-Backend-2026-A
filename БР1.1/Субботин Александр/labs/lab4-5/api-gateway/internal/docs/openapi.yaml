@@ -1,0 +1,1540 @@
+openapi: 3.0.3
+info:
+  title: Сервис аренды недвижимости — публичное API
+  version: 1.0.0
+  description: Всё публичное API через api-gateway. Ошибки — в едином формате `Error`.
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+  contact:
+    name: Субботин Александр
+    url: https://github.com/ZZISST/ITMO-ACS-Backend-2026-A
+servers:
+- url: http://localhost:8080
+  description: Docker Compose (ЛР4/ЛР6)
+- url: https://rental.localtest.me
+  description: Kubernetes, kind (ЛР7)
+security:
+- BearerAuth: []
+tags:
+- name: Health
+  description: Проверка доступности
+- name: Auth
+  description: Регистрация и вход (user-service)
+- name: Users
+  description: Профиль (user-service)
+- name: Properties
+  description: Объявления (property-service, gRPC через api-gateway)
+- name: Favorites
+  description: Избранное (property-service)
+- name: Bookings
+  description: Бронирования (booking-service, gRPC через api-gateway)
+- name: Reviews
+  description: Отзывы (booking-service)
+- name: Chats
+  description: Чаты и сообщения (chat-service)
+paths:
+  /health:
+    get:
+      tags:
+      - Health
+      summary: Проверка доступности api-gateway
+      operationId: getHealth
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              example:
+                service: api-gateway
+                status: ok
+                version: lab7
+      security: []
+  /api/v1/auth/register:
+    post:
+      tags:
+      - Auth
+      summary: Регистрация
+      operationId: postAuthRegister
+      responses:
+        '201':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+              example:
+                id: 8f0512f3-131f-4fa4-b8e7-612088a51e94
+                email: owner1797148346@rental.local
+                full_name: Иван Владельцев
+                is_active: true
+                created_at: '2026-12-13T07:52:26.554297Z'
+                updated_at: '2026-12-13T07:52:26.554297Z'
+        '400':
+          description: Невалидные данные
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 400
+                message: invalid request
+                details: 'Key: ''RegisterRequest.Email'' Error:Field validation for ''Email'' failed on the ''email'' tag
+
+                  Key: ''RegisterRequest.Password'' Error:Field validation for ''Password'' failed on the ''min'' tag
+
+                  Key: ''RegisterRequest.FullName'' Error:Field validation for ''FullName'' failed on the ''required'' tag'
+        '409':
+          description: Email или телефон заняты
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 409
+                message: email or phone already taken
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            example:
+              email: owner1797148346@rental.local
+              password: secret123
+              full_name: Иван Владельцев
+  /api/v1/auth/login:
+    post:
+      tags:
+      - Auth
+      summary: 'Вход: получение JWT'
+      operationId: postAuthLogin
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+              example:
+                access_token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjE3OTcyMzQ3NDYsInVzZXJfaWQiOiI4ZjA1MTJmMy0xMzFmLTRmYTQtYjhlNy02MTIwODhhNTFlOTQifQ.hLT0F3e8CE9rTfElqPMuUGYAR2dLSr0RITwruEWjaqU
+        '401':
+          description: Неверный email или пароль
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 401
+                message: invalid credentials
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              email: owner1797148346@rental.local
+              password: secret123
+  /api/v1/users/me:
+    get:
+      tags:
+      - Users
+      summary: Профиль текущего пользователя
+      operationId: getUsersMe
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+              example:
+                id: 8f0512f3-131f-4fa4-b8e7-612088a51e94
+                email: owner1797148346@rental.local
+                full_name: Иван Владельцев
+                is_active: true
+                created_at: '2026-12-13T07:52:26.554297Z'
+                updated_at: '2026-12-13T07:52:26.554297Z'
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 401
+                message: missing authorization header
+  /api/v1/properties:
+    get:
+      tags:
+      - Properties
+      summary: Поиск объявлений с фильтрами
+      operationId: getProperties
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PropertyList'
+              example:
+                items:
+                - id: 4d27d808-e78f-4f4e-bc56-ac2576b6a15f
+                  owner_id: 8f0512f3-131f-4fa4-b8e7-612088a51e94
+                  title: Квартира у Невского проспекта
+                  description: 2 комнаты, 5 минут до метро, свежий ремонт
+                  property_type: apartment
+                  price_per_night: 4500
+                  currency: RUB
+                  city: Санкт-Петербург
+                  address: Невский пр., 28
+                  rooms: 2
+                  beds: 3
+                  max_guests: 4
+                  area_m2: 54.5
+                  check_in_time: '14:00'
+                  check_out_time: '12:00'
+                  rules: Без курения и вечеринок
+                  status: active
+                  created_at: '2026-12-13T07:52:27.172942Z'
+                  updated_at: '2026-12-13T07:52:27.172942Z'
+                - id: 661ca4f0-f05c-4a1d-824d-c96c3f7cafc8
+                  owner_id: 52cc6a38-04b6-4164-85a5-e1d84e41fda5
+                  title: Квартира у Невского проспекта
+                  description: 2 комнаты, 5 минут до метро, свежий ремонт
+                  property_type: apartment
+                  price_per_night: 4900
+                  currency: RUB
+                  city: Санкт-Петербург
+                  address: Невский пр., 28
+                  rooms: 2
+                  beds: 3
+                  max_guests: 4
+                  area_m2: 54.5
+                  check_in_time: '14:00'
+                  check_out_time: '12:00'
+                  rules: Без курения и вечеринок
+                  status: active
+                  created_at: '2026-12-13T07:44:48.135733Z'
+                  updated_at: '2026-12-13T07:44:48.195678Z'
+                pagination:
+                  limit: 10
+                  total: 2
+        '400':
+          description: Некорректное значение фильтра
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 400
+                message: 'parsing field "price_min": strconv.ParseFloat: parsing "дорого": invalid syntax'
+      security: []
+      parameters:
+      - name: city
+        in: query
+        required: false
+        description: город
+        schema:
+          type: string
+      - name: propertyType
+        in: query
+        required: false
+        description: 'тип: apartment, house, room'
+        schema:
+          type: string
+      - name: priceMin
+        in: query
+        required: false
+        description: минимальная цена за ночь
+        schema:
+          type: number
+      - name: priceMax
+        in: query
+        required: false
+        description: максимальная цена за ночь
+        schema:
+          type: number
+      - name: rooms
+        in: query
+        required: false
+        description: число комнат
+        schema:
+          type: integer
+      - name: maxGuests
+        in: query
+        required: false
+        description: не меньше гостей
+        schema:
+          type: integer
+      - name: limit
+        in: query
+        required: false
+        description: размер страницы
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+      - name: offset
+        in: query
+        required: false
+        description: смещение
+        schema:
+          type: integer
+          default: 0
+    post:
+      tags:
+      - Properties
+      summary: Создать объявление
+      operationId: postProperties
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Property'
+              example:
+                id: 4d27d808-e78f-4f4e-bc56-ac2576b6a15f
+                owner_id: 8f0512f3-131f-4fa4-b8e7-612088a51e94
+                title: Квартира у Невского проспекта
+                description: 2 комнаты, 5 минут до метро, свежий ремонт
+                property_type: apartment
+                price_per_night: 4500
+                currency: RUB
+                city: Санкт-Петербург
+                address: Невский пр., 28
+                rooms: 2
+                beds: 3
+                max_guests: 4
+                area_m2: 54.5
+                check_in_time: '14:00'
+                check_out_time: '12:00'
+                rules: Без курения и вечеринок
+                status: active
+                created_at: '2026-12-13T07:52:27.172942Z'
+                updated_at: '2026-12-13T07:52:27.172942Z'
+        '400':
+          description: Невалидные данные
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 400
+                message: 'invalid request: required fields: title, description, property_type, city, price_per_night, max_guests'
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 401
+                message: missing authorization header
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePropertyRequest'
+            example:
+              title: Квартира у Невского проспекта
+              description: 2 комнаты, 5 минут до метро, свежий ремонт
+              property_type: apartment
+              price_per_night: 4500
+              city: Санкт-Петербург
+              max_guests: 4
+              address: Невский пр., 28
+              rooms: 2
+              beds: 3
+              area_m2: 54.5
+              check_in_time: '14:00'
+              check_out_time: '12:00'
+              rules: Без курения и вечеринок
+  /api/v1/properties/{propertyId}:
+    parameters:
+    - name: propertyId
+      in: path
+      required: true
+      description: ID объявления
+      schema:
+        type: string
+        format: uuid
+    get:
+      tags:
+      - Properties
+      summary: Карточка объявления
+      operationId: getPropertiesPropertyId
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Property'
+              example:
+                id: 4d27d808-e78f-4f4e-bc56-ac2576b6a15f
+                owner_id: 8f0512f3-131f-4fa4-b8e7-612088a51e94
+                title: Квартира у Невского проспекта
+                description: 2 комнаты, 5 минут до метро, свежий ремонт
+                property_type: apartment
+                price_per_night: 4500
+                currency: RUB
+                city: Санкт-Петербург
+                address: Невский пр., 28
+                rooms: 2
+                beds: 3
+                max_guests: 4
+                area_m2: 54.5
+                check_in_time: '14:00'
+                check_out_time: '12:00'
+                rules: Без курения и вечеринок
+                status: active
+                created_at: '2026-12-13T07:52:27.172942Z'
+                updated_at: '2026-12-13T07:52:27.172942Z'
+        '404':
+          description: Объявление не найдено
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example: &id001
+                code: 404
+                message: property not found
+      security: []
+    patch:
+      tags:
+      - Properties
+      summary: Изменить объявление (только владелец)
+      operationId: patchPropertiesPropertyId
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Property'
+              example:
+                id: 4d27d808-e78f-4f4e-bc56-ac2576b6a15f
+                owner_id: 8f0512f3-131f-4fa4-b8e7-612088a51e94
+                title: Квартира у Невского (обновлено)
+                description: 2 комнаты, 5 минут до метро, свежий ремонт
+                property_type: apartment
+                price_per_night: 4900
+                currency: RUB
+                city: Санкт-Петербург
+                address: Невский пр., 28
+                rooms: 2
+                beds: 3
+                max_guests: 4
+                area_m2: 54.5
+                check_in_time: '14:00'
+                check_out_time: '12:00'
+                rules: Без курения и вечеринок
+                status: active
+                created_at: '2026-12-13T07:52:27.172942Z'
+                updated_at: '2026-12-13T07:52:27.275467Z'
+        '403':
+          description: Объявление принадлежит другому пользователю
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example: &id002
+                code: 403
+                message: you are not the owner
+        '404':
+          description: Объявление не найдено
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example: *id001
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example: &id003
+                code: 401
+                message: missing authorization header
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdatePropertyRequest'
+            example:
+              price_per_night: 4900
+              title: Квартира у Невского (обновлено)
+    delete:
+      tags:
+      - Properties
+      summary: Удалить объявление (только владелец)
+      operationId: deletePropertiesPropertyId
+      responses:
+        '200':
+          description: Успешно
+        '403':
+          description: Объявление принадлежит другому пользователю
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example: *id002
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example: *id003
+  /api/v1/users/me/properties:
+    get:
+      tags:
+      - Properties
+      summary: Мои объявления
+      operationId: getUsersMeProperties
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PropertyList'
+              example:
+                items:
+                - id: 4d27d808-e78f-4f4e-bc56-ac2576b6a15f
+                  owner_id: 8f0512f3-131f-4fa4-b8e7-612088a51e94
+                  title: Квартира у Невского (обновлено)
+                  description: 2 комнаты, 5 минут до метро, свежий ремонт
+                  property_type: apartment
+                  price_per_night: 4900
+                  currency: RUB
+                  city: Санкт-Петербург
+                  address: Невский пр., 28
+                  rooms: 2
+                  beds: 3
+                  max_guests: 4
+                  area_m2: 54.5
+                  check_in_time: '14:00'
+                  check_out_time: '12:00'
+                  rules: Без курения и вечеринок
+                  status: active
+                  created_at: '2026-12-13T07:52:27.172942Z'
+                  updated_at: '2026-12-13T07:52:27.275467Z'
+                pagination:
+                  limit: 10
+                  total: 1
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 401
+                message: missing authorization header
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        description: размер страницы
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+      - name: offset
+        in: query
+        required: false
+        description: смещение
+        schema:
+          type: integer
+          default: 0
+  /api/v1/favorites:
+    get:
+      tags:
+      - Favorites
+      summary: Избранное
+      operationId: getFavorites
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FavoriteList'
+              example:
+                items:
+                - id: 4d27d808-e78f-4f4e-bc56-ac2576b6a15f
+                  owner_id: 8f0512f3-131f-4fa4-b8e7-612088a51e94
+                  title: Квартира у Невского (обновлено)
+                  description: 2 комнаты, 5 минут до метро, свежий ремонт
+                  property_type: apartment
+                  price_per_night: 4900
+                  currency: RUB
+                  city: Санкт-Петербург
+                  address: Невский пр., 28
+                  rooms: 2
+                  beds: 3
+                  max_guests: 4
+                  area_m2: 54.5
+                  check_in_time: '14:00'
+                  check_out_time: '12:00'
+                  rules: Без курения и вечеринок
+                  status: active
+                  created_at: '2026-12-13T07:52:27.172942Z'
+                  updated_at: '2026-12-13T07:52:27.275467Z'
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 401
+                message: missing authorization header
+  /api/v1/favorites/{propertyId}:
+    parameters:
+    - name: propertyId
+      in: path
+      required: true
+      description: ID объявления
+      schema:
+        type: string
+        format: uuid
+    post:
+      tags:
+      - Favorites
+      summary: Добавить в избранное
+      operationId: postFavoritesPropertyId
+      responses:
+        '200':
+          description: Успешно
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example: &id004
+                code: 401
+                message: missing authorization header
+    delete:
+      tags:
+      - Favorites
+      summary: Удалить из избранного
+      operationId: deleteFavoritesPropertyId
+      responses:
+        '200':
+          description: Успешно
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example: *id004
+  /api/v1/bookings:
+    get:
+      tags:
+      - Bookings
+      summary: Мои бронирования (арендатор)
+      operationId: getBookings
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingList'
+              example:
+                items:
+                - id: 8d2cc081-5707-48e5-9d0a-681973e453c8
+                  property_id: 4d27d808-e78f-4f4e-bc56-ac2576b6a15f
+                  tenant_id: ba06f538-ea2a-4915-b765-46b91567328f
+                  start_date: '2027-03-10'
+                  end_date: '2027-03-13'
+                  guests_count: 2
+                  price_total: 14700
+                  status: pending
+                  created_at: '2026-12-13T07:52:27.322923Z'
+                  updated_at: '2026-12-13T07:52:27.322923Z'
+                pagination:
+                  limit: 10
+                  total: 1
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example: &id005
+                code: 401
+                message: missing authorization header
+      parameters:
+      - name: status
+        in: query
+        required: false
+        description: фильтр по статусу
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        description: размер страницы
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+      - name: offset
+        in: query
+        required: false
+        description: смещение
+        schema:
+          type: integer
+          default: 0
+    post:
+      tags:
+      - Bookings
+      summary: Забронировать объект
+      operationId: postBookings
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+              example:
+                id: 8d2cc081-5707-48e5-9d0a-681973e453c8
+                property_id: 4d27d808-e78f-4f4e-bc56-ac2576b6a15f
+                tenant_id: ba06f538-ea2a-4915-b765-46b91567328f
+                start_date: '2027-03-10'
+                end_date: '2027-03-13'
+                guests_count: 2
+                price_total: 14700
+                status: pending
+                created_at: '2026-12-13T07:52:27.322923Z'
+                updated_at: '2026-12-13T07:52:27.322923Z'
+        '409':
+          description: Даты пересекаются с другим бронированием
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 409
+                message: dates overlap with existing booking
+        '422':
+          description: Некорректные даты (end_date ≤ start_date) или гостей больше max_guests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 422
+                message: 'invalid dates: end_date must be after start_date'
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example: *id005
+      description: Стоимость = цена за ночь × число ночей. Даты не должны пересекаться с существующими бронированиями.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBookingRequest'
+            example:
+              property_id: 4d27d808-e78f-4f4e-bc56-ac2576b6a15f
+              start_date: '2027-03-10'
+              end_date: '2027-03-13'
+              guests_count: 2
+  /api/v1/bookings/{bookingId}:
+    parameters:
+    - name: bookingId
+      in: path
+      required: true
+      description: ID бронирования
+      schema:
+        type: string
+        format: uuid
+    get:
+      tags:
+      - Bookings
+      summary: Бронирование
+      operationId: getBookingsBookingId
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+              example:
+                id: 8d2cc081-5707-48e5-9d0a-681973e453c8
+                property_id: 4d27d808-e78f-4f4e-bc56-ac2576b6a15f
+                tenant_id: ba06f538-ea2a-4915-b765-46b91567328f
+                start_date: '2027-03-10'
+                end_date: '2027-03-13'
+                guests_count: 2
+                price_total: 14700
+                status: pending
+                created_at: '2026-12-13T07:52:27.322923Z'
+                updated_at: '2026-12-13T07:52:27.322923Z'
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example: &id006
+                code: 401
+                message: missing authorization header
+    patch:
+      tags:
+      - Bookings
+      summary: Сменить статус бронирования
+      operationId: patchBookingsBookingId
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+              example:
+                id: 8d2cc081-5707-48e5-9d0a-681973e453c8
+                property_id: 4d27d808-e78f-4f4e-bc56-ac2576b6a15f
+                tenant_id: ba06f538-ea2a-4915-b765-46b91567328f
+                start_date: '2027-03-10'
+                end_date: '2027-03-13'
+                guests_count: 2
+                price_total: 14700
+                status: approved
+                created_at: '2026-12-13T07:52:27.322923Z'
+                updated_at: '2026-12-13T07:52:27.395570Z'
+        '400':
+          description: Неизвестный статус
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 400
+                message: invalid status
+        '403':
+          description: Статус меняет владелец объекта (отмену — также арендатор)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 403
+                message: only the owner can perform this action
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example: *id006
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateBookingStatusRequest'
+            example:
+              status: approved
+  /api/v1/users/me/owner/bookings:
+    get:
+      tags:
+      - Bookings
+      summary: Бронирования моих объектов (владелец)
+      operationId: getUsersMeOwnerBookings
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingList'
+              example:
+                items:
+                - id: 8d2cc081-5707-48e5-9d0a-681973e453c8
+                  property_id: 4d27d808-e78f-4f4e-bc56-ac2576b6a15f
+                  tenant_id: ba06f538-ea2a-4915-b765-46b91567328f
+                  start_date: '2027-03-10'
+                  end_date: '2027-03-13'
+                  guests_count: 2
+                  price_total: 14700
+                  status: pending
+                  created_at: '2026-12-13T07:52:27.322923Z'
+                  updated_at: '2026-12-13T07:52:27.322923Z'
+                pagination:
+                  limit: 10
+                  total: 1
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 401
+                message: missing authorization header
+      parameters:
+      - name: status
+        in: query
+        required: false
+        description: фильтр по статусу
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        description: размер страницы
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+      - name: offset
+        in: query
+        required: false
+        description: смещение
+        schema:
+          type: integer
+          default: 0
+  /api/v1/reviews:
+    post:
+      tags:
+      - Reviews
+      summary: Оставить отзыв
+      operationId: postReviews
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Review'
+              example:
+                id: 4613548c-4e06-4b41-b188-925957c40601
+                booking_id: 8d2cc081-5707-48e5-9d0a-681973e453c8
+                property_id: 4d27d808-e78f-4f4e-bc56-ac2576b6a15f
+                author_id: ba06f538-ea2a-4915-b765-46b91567328f
+                rating: 5
+                text: Отличная квартира, всё как на фото!
+                created_at: '2026-12-13T07:52:27.442170Z'
+        '422':
+          description: Бронирование ещё не завершено
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 422
+                message: booking must be completed before review
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 401
+                message: missing authorization header
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateReviewRequest'
+            example:
+              booking_id: 8d2cc081-5707-48e5-9d0a-681973e453c8
+              rating: 5
+              text: Отличная квартира, всё как на фото!
+  /api/v1/chats:
+    get:
+      tags:
+      - Chats
+      summary: Мои чаты
+      operationId: getChats
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatList'
+              example:
+                items:
+                - id: 1e66f6b2-0bed-4121-8bf4-28bfc09fe4c7
+                  property_id: 4d27d808-e78f-4f4e-bc56-ac2576b6a15f
+                  created_at: '2026-12-13T07:52:27.465042Z'
+                pagination:
+                  limit: 20
+                  offset: 0
+                  total: 1
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example: &id007
+                code: 401
+                message: missing authorization header
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        description: размер страницы
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+      - name: offset
+        in: query
+        required: false
+        description: смещение
+        schema:
+          type: integer
+          default: 0
+    post:
+      tags:
+      - Chats
+      summary: Создать чат
+      operationId: postChats
+      responses:
+        '201':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Chat'
+              example:
+                id: 1e66f6b2-0bed-4121-8bf4-28bfc09fe4c7
+                property_id: 4d27d808-e78f-4f4e-bc56-ac2576b6a15f
+                created_at: '2026-12-13T07:52:27.465042Z'
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example: *id007
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateChatRequest'
+            example:
+              participant_id: 8f0512f3-131f-4fa4-b8e7-612088a51e94
+              property_id: 4d27d808-e78f-4f4e-bc56-ac2576b6a15f
+  /api/v1/chats/{chatId}/messages:
+    parameters:
+    - name: chatId
+      in: path
+      required: true
+      description: ID чата
+      schema:
+        type: string
+        format: uuid
+    get:
+      tags:
+      - Chats
+      summary: Сообщения чата
+      operationId: getChatsChatIdMessages
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageList'
+              example:
+                items:
+                - id: 6acbc9c4-7d7c-4ef4-9426-195febe5060e
+                  chat_id: 1e66f6b2-0bed-4121-8bf4-28bfc09fe4c7
+                  sender_id: ba06f538-ea2a-4915-b765-46b91567328f
+                  text: Здравствуйте! Можно заехать в 13:00?
+                  created_at: '2026-12-13T07:52:27.486344Z'
+                  is_read: false
+                pagination:
+                  limit: 50
+                  offset: 0
+                  total: 1
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example: &id008
+                code: 401
+                message: missing authorization header
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        description: размер страницы
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+      - name: offset
+        in: query
+        required: false
+        description: смещение
+        schema:
+          type: integer
+          default: 0
+    post:
+      tags:
+      - Chats
+      summary: Отправить сообщение
+      operationId: postChatsChatIdMessages
+      responses:
+        '201':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                id: 6acbc9c4-7d7c-4ef4-9426-195febe5060e
+                chat_id: 1e66f6b2-0bed-4121-8bf4-28bfc09fe4c7
+                sender_id: ba06f538-ea2a-4915-b765-46b91567328f
+                text: Здравствуйте! Можно заехать в 13:00?
+                created_at: '2026-12-13T07:52:27.486344Z'
+                is_read: false
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example: *id008
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendMessageRequest'
+            example:
+              text: Здравствуйте! Можно заехать в 13:00?
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Токен из POST /api/v1/auth/login
+  schemas:
+    Booking:
+      type: object
+      properties:
+        id: &id009
+          type: string
+          format: uuid
+        property_id: *id009
+        tenant_id: *id009
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+        guests_count:
+          type: integer
+        price_total:
+          type: number
+        status:
+          type: string
+          enum:
+          - pending
+          - approved
+          - rejected
+          - cancelled
+          - completed
+        created_at: &id010
+          type: string
+          format: date-time
+        updated_at: *id010
+    BookingList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Booking'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+    Chat:
+      type: object
+      properties:
+        id: *id009
+        property_id:
+          type: string
+          format: uuid
+          nullable: true
+        booking_id:
+          type: string
+          format: uuid
+          nullable: true
+        created_at: *id010
+        participants:
+          type: array
+          items: *id009
+    ChatList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Chat'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+    CreateBookingRequest:
+      type: object
+      required:
+      - property_id
+      - start_date
+      - end_date
+      - guests_count
+      properties:
+        property_id: *id009
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+        guests_count:
+          type: integer
+          minimum: 1
+    CreateChatRequest:
+      type: object
+      required:
+      - participant_id
+      properties:
+        participant_id:
+          type: string
+          format: uuid
+          description: второй участник (обычно владелец объекта)
+        property_id:
+          type: string
+          format: uuid
+          nullable: true
+        booking_id:
+          type: string
+          format: uuid
+          nullable: true
+    CreatePropertyRequest:
+      type: object
+      required:
+      - title
+      - description
+      - property_type
+      - price_per_night
+      - city
+      - max_guests
+      properties:
+        title:
+          type: string
+        description:
+          type: string
+        property_type:
+          type: string
+          enum:
+          - apartment
+          - house
+          - room
+        price_per_night:
+          type: number
+          minimum: 0
+        city:
+          type: string
+        max_guests:
+          type: integer
+          minimum: 1
+        address:
+          type: string
+        rooms:
+          type: integer
+        beds:
+          type: integer
+        area_m2:
+          type: number
+        check_in_time:
+          type: string
+          pattern: ^\d{2}:\d{2}(:\d{2})?$
+          example: '14:00'
+        check_out_time:
+          type: string
+          pattern: ^\d{2}:\d{2}(:\d{2})?$
+          example: '12:00'
+        rules:
+          type: string
+        amenity_ids:
+          type: array
+          items: *id009
+    CreateReviewRequest:
+      type: object
+      required:
+      - booking_id
+      - rating
+      properties:
+        booking_id: *id009
+        rating:
+          type: integer
+          minimum: 1
+          maximum: 5
+        text:
+          type: string
+    Error:
+      type: object
+      description: Единый формат ошибки всех сервисов
+      required:
+      - code
+      - message
+      properties:
+        code:
+          type: integer
+          description: HTTP-код
+        message:
+          type: string
+        details:
+          description: подробности (например, ошибки валидации)
+    FavoriteList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Property'
+    Health:
+      type: object
+      properties:
+        service:
+          type: string
+        status:
+          type: string
+          enum:
+          - ok
+        version:
+          type: string
+          description: версия сборки (sha-<коммит> в CI)
+    LoginRequest:
+      type: object
+      required:
+      - email
+      - password
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+    Message:
+      type: object
+      properties:
+        id: *id009
+        chat_id: *id009
+        sender_id: *id009
+        text:
+          type: string
+        is_read:
+          type: boolean
+        created_at: *id010
+    MessageList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Message'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+    Pagination:
+      type: object
+      properties:
+        limit:
+          type: integer
+        offset:
+          type: integer
+        total:
+          type: integer
+    Property:
+      type: object
+      properties:
+        id: *id009
+        owner_id: *id009
+        title:
+          type: string
+        description:
+          type: string
+        property_type:
+          type: string
+          example: apartment
+          description: apartment | house | room
+        price_per_night:
+          type: number
+          format: double
+        currency:
+          type: string
+          example: RUB
+        city:
+          type: string
+        address:
+          type: string
+        lat:
+          type: number
+        lon:
+          type: number
+        rooms:
+          type: integer
+        beds:
+          type: integer
+        max_guests:
+          type: integer
+        area_m2:
+          type: number
+        check_in_time:
+          type: string
+          pattern: ^\d{2}:\d{2}$
+          example: '14:00'
+        check_out_time:
+          type: string
+          pattern: ^\d{2}:\d{2}$
+          example: '12:00'
+        rules:
+          type: string
+        status:
+          type: string
+          example: active
+        created_at: *id010
+        updated_at: *id010
+    PropertyList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Property'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+    RegisterRequest:
+      type: object
+      required:
+      - email
+      - password
+      - full_name
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 6
+          format: password
+        full_name:
+          type: string
+        phone:
+          type: string
+          nullable: true
+    Review:
+      type: object
+      properties:
+        id: *id009
+        booking_id: *id009
+        property_id: *id009
+        author_id: *id009
+        rating:
+          type: integer
+        text:
+          type: string
+        created_at: *id010
+    SendMessageRequest:
+      type: object
+      required:
+      - text
+      properties:
+        text:
+          type: string
+          minLength: 1
+    TokenResponse:
+      type: object
+      required:
+      - access_token
+      properties:
+        access_token:
+          type: string
+          description: JWT (HS256), срок жизни 24 ч
+    UpdateBookingStatusRequest:
+      type: object
+      required:
+      - status
+      properties:
+        status:
+          type: string
+          enum:
+          - approved
+          - rejected
+          - cancelled
+          - completed
+          description: approved/rejected/completed — владелец, cancelled — арендатор или владелец
+    UpdatePropertyRequest:
+      type: object
+      description: передаются только изменяемые поля
+      properties:
+        title:
+          type: string
+        description:
+          type: string
+        price_per_night:
+          type: number
+        city:
+          type: string
+        max_guests:
+          type: integer
+        address:
+          type: string
+        rules:
+          type: string
+        status:
+          type: string
+          enum:
+          - active
+          - inactive
+    User:
+      type: object
+      properties:
+        id: *id009
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+          nullable: true
+        full_name:
+          type: string
+        is_active:
+          type: boolean
+        created_at: *id010
+        updated_at: *id010

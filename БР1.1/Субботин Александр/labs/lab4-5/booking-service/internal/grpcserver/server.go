@@ -109,13 +109,25 @@ func optionalString(v *string) *string {
 	return &value
 }
 
+// dateOnly приводит дату из БД к формату запроса YYYY-MM-DD: драйвер возвращает
+// колонку DATE как время ("2027-03-10T00:00:00Z") — найдено при документировании API (ДЗ9).
+func dateOnly(s string) string {
+	if len(s) > len("2006-01-02") {
+		if t, err := time.Parse(time.RFC3339, s); err == nil {
+			return t.Format("2006-01-02")
+		}
+		return s[:len("2006-01-02")]
+	}
+	return s
+}
+
 func bookingToProto(b *model.Booking) *pb.Booking {
 	return &pb.Booking{
 		Id:          b.ID,
 		PropertyId:  b.PropertyID,
 		TenantId:    b.TenantID,
-		StartDate:   b.StartDate,
-		EndDate:     b.EndDate,
+		StartDate:   dateOnly(b.StartDate),
+		EndDate:     dateOnly(b.EndDate),
 		GuestsCount: int32(b.GuestsCount),
 		PriceTotal:  b.PriceTotal,
 		Status:      b.Status,

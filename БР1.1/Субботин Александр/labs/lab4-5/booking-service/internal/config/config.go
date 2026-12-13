@@ -1,8 +1,11 @@
 package config
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
+	"strconv"
+	"time"
 
 	"github.com/joho/godotenv"
 )
@@ -17,6 +20,8 @@ type Config struct {
 	DBPass             string
 	DBName             string
 	DBSSLMode          string
+	DBMaxOpenConns     int
+	DBMaxIdleConns     int
 	JWTSecret          string
 	PropertyServiceURL string
 	RabbitMQURL        string
@@ -35,6 +40,8 @@ func Load() (*Config, error) {
 		DBPass:             getEnv("DB_PASSWORD", "postgres"),
 		DBName:             getEnv("DB_NAME", "booking_db"),
 		DBSSLMode:          getEnv("DB_SSLMODE", "disable"),
+		DBMaxOpenConns:     getEnvInt("DB_MAX_OPEN_CONNS", 10),
+		DBMaxIdleConns:     getEnvInt("DB_MAX_IDLE_CONNS", 10),
 		JWTSecret:          getEnv("JWT_SECRET", "supersecretkey"),
 		PropertyServiceURL: getEnv("PROPERTY_SERVICE_URL", "localhost:9082"),
 		RabbitMQURL:        getEnv("RABBITMQ_URL", "amqp://guest:guest@localhost:5672/"),
@@ -55,4 +62,22 @@ func getEnv(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func getEnvInt(key string, fallback int) int {
+	if v, err := strconv.Atoi(os.Getenv(key)); err == nil && v > 0 {
+		return v
+	}
+	return fallback
+}
+
+// ConfigurePool ограничивает пул соединений с PostgreSQL. Без этого database/sql под
+// нагрузкой открывает соединения без ограничений (PostgreSQL: "too many clients already"),
+// а MaxIdleConns=2 по умолчанию заставляет закрывать и снова открывать их — каждое новое
+// соединение стоит PostgreSQL fork процесса. Найдено нагрузочным тестом (ЛР8).
+func (c *Config) ConfigurePool(db *sql.DB) {
+	db.SetMaxOpenConns(c.DBMaxOpenConns)
+	db.SetMaxIdleConns(c.DBMaxIdleConns)
+	db.SetConnMaxIdleTime(5 * time.Minute)
+	db.SetConnMaxLifetime(30 * time.Minute)
 }
