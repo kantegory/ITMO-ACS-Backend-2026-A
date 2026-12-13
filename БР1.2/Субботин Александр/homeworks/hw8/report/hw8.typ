@@ -62,7 +62,10 @@ Job `test` (matrix по пяти сервисам): `gofmt`, `go vet`, `go test 
 кластера.
 
 ```
-KUBECONFORM_OUTPUT
+$ kubectl kustomize overlays/local | kubeconform -strict -summary
+Summary: 23 resources found parsing stdin - Valid: 23, Invalid: 0, Errors: 0, Skipped: 0
+$ kubectl kustomize overlays/gitops | kubeconform -strict -summary
+Summary: 23 resources found parsing stdin - Valid: 23, Invalid: 0, Errors: 0, Skipped: 0
 ```
 
 == Пробный деплой в одноразовый кластер
