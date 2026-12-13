@@ -1,0 +1,71 @@
+# ДЗ9: сборка документации (MkDocs + OpenAPI) и публикация на GitHub Pages.
+# Для публикации в настройках репозитория: Settings → Pages → Source: GitHub Actions.
+name: "ДЗ9: документация"
+
+on:
+  push:
+    branches: [deploy]
+    paths:
+      - "БР1.2/Субботин Александр/homeworks/hw9/**"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    paths:
+      - "БР1.2/Субботин Александр/homeworks/hw9/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOCS_DIR: "БР1.2/Субботин Александр/homeworks/hw9"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: lint OpenAPI (Redocly)
+        working-directory: ${{ env.DOCS_DIR }}/docs/openapi
+        run: |
+          npx --yes @redocly/cli@2 lint rental-api.yaml user-service.yaml property-service.yaml \
+            booking-service.yaml chat-service.yaml --config redocly.yaml
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: ${{ env.DOCS_DIR }}/requirements.txt
+
+      - name: mkdocs build --strict
+        working-directory: ${{ env.DOCS_DIR }}
+        run: |
+          pip install -r requirements.txt
+          mkdocs build --strict -d site
+
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'pull_request'
+        with:
+          path: ${{ env.DOCS_DIR }}/site
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
