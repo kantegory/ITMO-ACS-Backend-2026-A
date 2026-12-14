@@ -1,0 +1,71 @@
+- name: Каталог приложения
+  ansible.builtin.file:
+    path: "{{ app_dir }}"
+    state: directory
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0755"
+
+- name: Код и конфиги приложения (rsync)
+  ansible.posix.synchronize:
+    src: "{{ app_source_dir }}"
+    dest: "{{ app_dir }}/"
+    delete: true
+    use_ssh_args: true
+    rsync_opts:
+      # владелец — задачей ниже; иначе rsync под sudo каждый раз вернёт uid с машины-источника
+      - "--no-owner"
+      - "--no-group"
+      - "--exclude=/.env"
+      # исключения якорены к корню проекта: без "/" rsync совпадёт и с вложенными путями
+      - "--exclude=/docs/"
+      - "--exclude=*.pdf"
+      # бинарник <сервис>/service из `go build`, но не каталог src/service
+      - "--exclude=/*/service"
+      - "--exclude=/.local-demo/"
+      - "--exclude=/docker-compose.local.yaml"
+  register: app_sync
+
+# rsync на macOS (openrsync) не поддерживает --chown, поэтому владелец — отдельной задачей
+- name: Владелец файлов приложения
+  ansible.builtin.file:
+    path: "{{ app_dir }}"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    recurse: true
+
+- name: Файл окружения .env
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ app_dir }}/.env"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0600"
+  register: app_env_file
+
+- name: Сборка и запуск (docker compose)
+  community.docker.docker_compose_v2:
+    project_src: "{{ app_dir }}"
+    files: "{{ app_compose_files }}"
+    profiles: "{{ app_compose_profiles }}"
+    build: "{{ 'always' if (app_sync is changed) else 'policy' }}"
+    state: present
+    wait: true
+    wait_timeout: 600
+  register: app_compose
+
+- name: Приложение отвечает через nginx
+  ansible.builtin.uri:
+    url: http://127.0.0.1/health
+    status_code: 200
+    return_content: true
+  register: app_health
+  retries: 10
+  delay: 5
+  until: app_health.status == 200
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Результат
+  ansible.builtin.debug:
+    msg: "{{ app_health.content | default('check mode: проверка пропущена') }}"

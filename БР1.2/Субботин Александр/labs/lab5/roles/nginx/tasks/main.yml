@@ -1,0 +1,89 @@
+- name: Установить nginx
+  ansible.builtin.apt:
+    name: nginx
+    state: present
+
+- name: Общие сниппеты (upstream'ы, rate limit, location'ы)
+  ansible.builtin.copy:
+    src: "{{ nginx_src_dir }}/snippets/{{ item }}"
+    dest: "/etc/nginx/snippets/{{ item }}"
+    mode: "0644"
+  loop: [rental-http.conf, rental-locations.conf]
+  notify: Перезагрузить nginx
+
+- name: Сертификат Let's Encrypt
+  when: nginx_certbot | bool
+  block:
+    - name: Установить certbot
+      ansible.builtin.apt:
+        name: [certbot, python3-certbot-nginx]
+        state: present
+    - name: Выпустить сертификат (http-01 через nginx)
+      ansible.builtin.command: >-
+        certbot certonly --nginx -d {{ nginx_server_names[0] }} --agree-tos --non-interactive
+        {{ ('--email ' ~ nginx_certbot_email) if nginx_certbot_email else '--register-unsafely-without-email' }}
+        --deploy-hook "systemctl reload nginx"
+      args:
+        creates: "/etc/letsencrypt/live/{{ nginx_server_names[0] }}/fullchain.pem"
+
+- name: Сайт rental (HTTP)
+  vars:
+    nginx_site: "{{ lookup('file', nginx_src_dir ~ '/rental.conf') | replace('__SERVER_NAME__', nginx_server_names | join(' ')) }}"
+  ansible.builtin.copy:
+    # без имени (server_name _) сайт сам становится сервером по умолчанию
+    content: >-
+      {{ nginx_site | replace('listen 80;', 'listen 80 default_server;')
+                    | replace('listen [::]:80;', 'listen [::]:80 default_server;')
+         if nginx_server_names == ['_'] else nginx_site }}
+    dest: /etc/nginx/sites-available/rental
+    mode: "0644"
+  when: not nginx_certbot | bool
+  notify: Перезагрузить nginx
+
+- name: Сайт rental (HTTPS)
+  ansible.builtin.copy:
+    content: >-
+      {{ lookup('file', nginx_src_dir ~ '/rental-tls.conf')
+         | replace('__DOMAIN__', nginx_server_names[0])
+         | replace('__HTTP_NAMES__', nginx_server_names[1:] | join(' ')) }}
+    dest: /etc/nginx/sites-available/rental
+    mode: "0644"
+  when: nginx_certbot | bool
+  notify: Перезагрузить nginx
+
+- name: Сервер по умолчанию — чужие Host отбрасываются
+  vars:
+    nginx_default_conf: "{{ lookup('file', nginx_src_dir ~ '/default.conf') }}"
+  ansible.builtin.copy:
+    # без HTTPS блок :443 (ssl_reject_handshake) не нужен
+    content: >-
+      {{ nginx_default_conf if nginx_certbot | bool
+         else nginx_default_conf | regex_replace('(?s)# BEGIN tls.*# END tls\\n?', '') }}
+    dest: /etc/nginx/sites-available/00-default
+    mode: "0644"
+  when: nginx_server_names != ['_']
+  notify: Перезагрузить nginx
+
+- name: Включить сайты
+  ansible.builtin.file:
+    src: "/etc/nginx/sites-available/{{ item }}"
+    dest: "/etc/nginx/sites-enabled/{{ item }}"
+    state: link
+  loop: "{{ ['rental'] + (['00-default'] if nginx_server_names != ['_'] else []) }}"
+  notify: Перезагрузить nginx
+
+- name: Убрать стандартный сайт Debian
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: Перезагрузить nginx
+
+- name: Сервис nginx запущен
+  ansible.builtin.service:
+    name: nginx
+    state: started
+    enabled: true
+
+# применить конфиг сразу: роль app дальше проверяет приложение через nginx
+- name: Применить изменения nginx до деплоя приложения
+  ansible.builtin.meta: flush_handlers

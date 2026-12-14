@@ -1,0 +1,474 @@
+openapi: 3.0.3
+info:
+  title: booking-service
+  version: 1.0.0
+  description: Бронирования и отзывы; публикует события в RabbitMQ.
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+  contact:
+    name: Субботин Александр
+    url: https://github.com/ZZISST/ITMO-ACS-Backend-2026-A
+servers:
+- url: http://localhost:8080
+  description: Docker Compose (ЛР4/ЛР6)
+- url: https://rental.localtest.me
+  description: Kubernetes, kind (ЛР7)
+security:
+- BearerAuth: []
+tags:
+- name: Bookings
+  description: Бронирования (booking-service, gRPC через api-gateway)
+- name: Reviews
+  description: Отзывы (booking-service)
+paths:
+  /api/v1/bookings:
+    get:
+      tags:
+      - Bookings
+      summary: Мои бронирования (арендатор)
+      operationId: getBookings
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingList'
+              example:
+                items:
+                - id: 8d2cc081-5707-48e5-9d0a-681973e453c8
+                  property_id: 4d27d808-e78f-4f4e-bc56-ac2576b6a15f
+                  tenant_id: ba06f538-ea2a-4915-b765-46b91567328f
+                  start_date: '2027-03-10'
+                  end_date: '2027-03-13'
+                  guests_count: 2
+                  price_total: 14700
+                  status: pending
+                  created_at: '2026-12-13T07:52:27.322923Z'
+                  updated_at: '2026-12-13T07:52:27.322923Z'
+                pagination:
+                  limit: 10
+                  total: 1
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example: &id001
+                code: 401
+                message: missing authorization header
+      parameters:
+      - name: status
+        in: query
+        required: false
+        description: фильтр по статусу
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        description: размер страницы
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+      - name: offset
+        in: query
+        required: false
+        description: смещение
+        schema:
+          type: integer
+          default: 0
+    post:
+      tags:
+      - Bookings
+      summary: Забронировать объект
+      operationId: postBookings
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+              example:
+                id: 8d2cc081-5707-48e5-9d0a-681973e453c8
+                property_id: 4d27d808-e78f-4f4e-bc56-ac2576b6a15f
+                tenant_id: ba06f538-ea2a-4915-b765-46b91567328f
+                start_date: '2027-03-10'
+                end_date: '2027-03-13'
+                guests_count: 2
+                price_total: 14700
+                status: pending
+                created_at: '2026-12-13T07:52:27.322923Z'
+                updated_at: '2026-12-13T07:52:27.322923Z'
+        '409':
+          description: Даты пересекаются с другим бронированием
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 409
+                message: dates overlap with existing booking
+        '422':
+          description: Некорректные даты (end_date ≤ start_date) или гостей больше max_guests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 422
+                message: 'invalid dates: end_date must be after start_date'
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example: *id001
+      description: Стоимость = цена за ночь × число ночей. Даты не должны пересекаться с существующими бронированиями.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBookingRequest'
+            example:
+              property_id: 4d27d808-e78f-4f4e-bc56-ac2576b6a15f
+              start_date: '2027-03-10'
+              end_date: '2027-03-13'
+              guests_count: 2
+  /api/v1/bookings/{bookingId}:
+    parameters:
+    - name: bookingId
+      in: path
+      required: true
+      description: ID бронирования
+      schema:
+        type: string
+        format: uuid
+    get:
+      tags:
+      - Bookings
+      summary: Бронирование
+      operationId: getBookingsBookingId
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+              example:
+                id: 8d2cc081-5707-48e5-9d0a-681973e453c8
+                property_id: 4d27d808-e78f-4f4e-bc56-ac2576b6a15f
+                tenant_id: ba06f538-ea2a-4915-b765-46b91567328f
+                start_date: '2027-03-10'
+                end_date: '2027-03-13'
+                guests_count: 2
+                price_total: 14700
+                status: pending
+                created_at: '2026-12-13T07:52:27.322923Z'
+                updated_at: '2026-12-13T07:52:27.322923Z'
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example: &id002
+                code: 401
+                message: missing authorization header
+    patch:
+      tags:
+      - Bookings
+      summary: Сменить статус бронирования
+      operationId: patchBookingsBookingId
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+              example:
+                id: 8d2cc081-5707-48e5-9d0a-681973e453c8
+                property_id: 4d27d808-e78f-4f4e-bc56-ac2576b6a15f
+                tenant_id: ba06f538-ea2a-4915-b765-46b91567328f
+                start_date: '2027-03-10'
+                end_date: '2027-03-13'
+                guests_count: 2
+                price_total: 14700
+                status: approved
+                created_at: '2026-12-13T07:52:27.322923Z'
+                updated_at: '2026-12-13T07:52:27.395570Z'
+        '400':
+          description: Неизвестный статус
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 400
+                message: invalid status
+        '403':
+          description: Статус меняет владелец объекта (отмену — также арендатор)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 403
+                message: only the owner can perform this action
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example: *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateBookingStatusRequest'
+            example:
+              status: approved
+  /api/v1/users/me/owner/bookings:
+    get:
+      tags:
+      - Bookings
+      summary: Бронирования моих объектов (владелец)
+      operationId: getUsersMeOwnerBookings
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingList'
+              example:
+                items:
+                - id: 8d2cc081-5707-48e5-9d0a-681973e453c8
+                  property_id: 4d27d808-e78f-4f4e-bc56-ac2576b6a15f
+                  tenant_id: ba06f538-ea2a-4915-b765-46b91567328f
+                  start_date: '2027-03-10'
+                  end_date: '2027-03-13'
+                  guests_count: 2
+                  price_total: 14700
+                  status: pending
+                  created_at: '2026-12-13T07:52:27.322923Z'
+                  updated_at: '2026-12-13T07:52:27.322923Z'
+                pagination:
+                  limit: 10
+                  total: 1
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 401
+                message: missing authorization header
+      parameters:
+      - name: status
+        in: query
+        required: false
+        description: фильтр по статусу
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        description: размер страницы
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+      - name: offset
+        in: query
+        required: false
+        description: смещение
+        schema:
+          type: integer
+          default: 0
+  /api/v1/reviews:
+    post:
+      tags:
+      - Reviews
+      summary: Оставить отзыв
+      operationId: postReviews
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Review'
+              example:
+                id: 4613548c-4e06-4b41-b188-925957c40601
+                booking_id: 8d2cc081-5707-48e5-9d0a-681973e453c8
+                property_id: 4d27d808-e78f-4f4e-bc56-ac2576b6a15f
+                author_id: ba06f538-ea2a-4915-b765-46b91567328f
+                rating: 5
+                text: Отличная квартира, всё как на фото!
+                created_at: '2026-12-13T07:52:27.442170Z'
+        '422':
+          description: Бронирование ещё не завершено
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 422
+                message: booking must be completed before review
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 401
+                message: missing authorization header
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateReviewRequest'
+            example:
+              booking_id: 8d2cc081-5707-48e5-9d0a-681973e453c8
+              rating: 5
+              text: Отличная квартира, всё как на фото!
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Токен из POST /api/v1/auth/login
+  schemas:
+    Booking:
+      type: object
+      properties:
+        id: &id003
+          type: string
+          format: uuid
+        property_id: *id003
+        tenant_id: *id003
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+        guests_count:
+          type: integer
+        price_total:
+          type: number
+        status:
+          type: string
+          enum:
+          - pending
+          - approved
+          - rejected
+          - cancelled
+          - completed
+        created_at: &id004
+          type: string
+          format: date-time
+        updated_at: *id004
+    BookingList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Booking'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+    CreateBookingRequest:
+      type: object
+      required:
+      - property_id
+      - start_date
+      - end_date
+      - guests_count
+      properties:
+        property_id: *id003
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+        guests_count:
+          type: integer
+          minimum: 1
+    CreateReviewRequest:
+      type: object
+      required:
+      - booking_id
+      - rating
+      properties:
+        booking_id: *id003
+        rating:
+          type: integer
+          minimum: 1
+          maximum: 5
+        text:
+          type: string
+    Error:
+      type: object
+      description: Единый формат ошибки всех сервисов
+      required:
+      - code
+      - message
+      properties:
+        code:
+          type: integer
+          description: HTTP-код
+        message:
+          type: string
+        details:
+          description: подробности (например, ошибки валидации)
+    Pagination:
+      type: object
+      properties:
+        limit:
+          type: integer
+        offset:
+          type: integer
+        total:
+          type: integer
+    Review:
+      type: object
+      properties:
+        id: *id003
+        booking_id: *id003
+        property_id: *id003
+        author_id: *id003
+        rating:
+          type: integer
+        text:
+          type: string
+        created_at: *id004
+    UpdateBookingStatusRequest:
+      type: object
+      required:
+      - status
+      properties:
+        status:
+          type: string
+          enum:
+          - approved
+          - rejected
+          - cancelled
+          - completed
+          description: approved/rejected/completed — владелец, cancelled — арендатор или владелец

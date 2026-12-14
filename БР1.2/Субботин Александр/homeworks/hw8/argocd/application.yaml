@@ -1,0 +1,34 @@
+# Приложение Argo CD: состояние namespace rental = манифесты из git (pull-модель GitOps).
+# CI не ходит в кластер: он только коммитит новые теги образов в overlays/gitops,
+# Argo CD замечает коммит и применяет его. selfHeal возвращает ручные правки в кластере.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: rental
+  namespace: argocd
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/ZZISST/ITMO-ACS-Backend-2026-A.git
+    targetRevision: deploy
+    path: "БР1.2/Субботин Александр/labs/lab7/k8s/overlays/gitops"
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: rental
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - RespectIgnoreDifferences=true
+    retry:
+      limit: 5
+      backoff: { duration: 10s, factor: 2, maxDuration: 3m }
+  # число реплик меняет HPA (ЛР8) — Argo CD не должен возвращать значение из git
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      jsonPointers: [/spec/replicas]
+  revisionHistoryLimit: 10

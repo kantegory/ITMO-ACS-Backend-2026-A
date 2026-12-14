@@ -1,0 +1,70 @@
+# ЛР8, после тюнинга: baseline + HPA + requests/limits, подобранные по прогонам.
+#
+# Что показал baseline (stress, до ~190 RPS):
+#   - postgres упирался в limits.cpu=1 (троттлинг до 100%) и в max_connections=100
+#     ("too many clients already"): пулы database/sql не были ограничены, и соединения
+#     постоянно открывались заново (исправлено в коде, см. Config.ConfigurePool) — после
+#     исправления postgres на том же пике тратит ~0.16 ядра;
+#   - user-service (bcrypt) потреблял до 770% своих requests при троттлинге ~70%;
+#   - requests=50m у всех сервисов не отражали реальное потребление, а HPA считает
+#     загрузку именно от requests;
+#   - память у всех подов далеко от лимитов (пик api-gateway — 61 МиБ из 128),
+#     поэтому limits.memory не меняются.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../baseline
+  - hpa.yaml
+patches:
+  # replicas задаёт HPA: убираем поле из Deployment, иначе каждый kubectl apply
+  # сбрасывал бы число реплик к 2 посреди нагрузки
+  - target: { kind: Deployment, labelSelector: app.kubernetes.io/part-of=rental }
+    patch: |
+      - op: remove
+        path: /spec/replicas
+  # пул соединений: ≤ 8 на под; при максимуме HPA (6+6+6+4 = 22 пода с БД) это
+  # 176 соединений — с запасом под max_connections=200
+  - target: { kind: Deployment, labelSelector: app.kubernetes.io/part-of=rental }
+    patch: |
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: { name: DB_MAX_OPEN_CONNS, value: "8" }
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: { name: DB_MAX_IDLE_CONNS, value: "8" }
+  # requests ≈ потребление пода на ожидаемом пике (профиль load, 50 RPS), limits —
+  # запас на всплески до того, как HPA добавит реплики
+  - target: { kind: Deployment, name: api-gateway }
+    patch: |
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: { requests: { cpu: 100m, memory: 48Mi }, limits: { cpu: "1", memory: 128Mi } }
+  - target: { kind: Deployment, name: user-service }
+    patch: |
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: { requests: { cpu: 250m, memory: 48Mi }, limits: { cpu: "1", memory: 128Mi } }
+  - target: { kind: Deployment, name: property-service }
+    patch: |
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: { requests: { cpu: 100m, memory: 48Mi }, limits: { cpu: 500m, memory: 128Mi } }
+  - target: { kind: Deployment, name: booking-service }
+    patch: |
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: { requests: { cpu: 50m, memory: 32Mi }, limits: { cpu: 500m, memory: 128Mi } }
+  - target: { kind: Deployment, name: chat-service }
+    patch: |
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: { requests: { cpu: 20m, memory: 32Mi }, limits: { cpu: 200m, memory: 128Mi } }
+  # PostgreSQL: запас соединений под максимум HPA; requests — по фактическому потреблению
+  - target: { kind: StatefulSet, name: postgres }
+    patch: |
+      - op: add
+        path: /spec/template/spec/containers/0/args
+        value: ["postgres", "-c", "max_connections=200"]
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: { requests: { cpu: 200m, memory: 192Mi }, limits: { cpu: "1", memory: 512Mi } }

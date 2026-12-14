@@ -1,0 +1,254 @@
+openapi: 3.0.3
+info:
+  title: user-service
+  version: 1.0.0
+  description: Регистрация, вход (JWT), профиль.
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+  contact:
+    name: Субботин Александр
+    url: https://github.com/ZZISST/ITMO-ACS-Backend-2026-A
+servers:
+- url: http://localhost:8080
+  description: Docker Compose (ЛР4/ЛР6)
+- url: https://rental.localtest.me
+  description: Kubernetes, kind (ЛР7)
+security:
+- BearerAuth: []
+tags:
+- name: Health
+  description: Проверка доступности
+- name: Auth
+  description: Регистрация и вход (user-service)
+- name: Users
+  description: Профиль (user-service)
+paths:
+  /health:
+    get:
+      tags:
+      - Health
+      summary: Проверка доступности api-gateway
+      operationId: getHealth
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              example:
+                service: api-gateway
+                status: ok
+                version: lab7
+      security: []
+  /api/v1/auth/register:
+    post:
+      tags:
+      - Auth
+      summary: Регистрация
+      operationId: postAuthRegister
+      responses:
+        '201':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+              example:
+                id: 8f0512f3-131f-4fa4-b8e7-612088a51e94
+                email: owner1797148346@rental.local
+                full_name: Иван Владельцев
+                is_active: true
+                created_at: '2026-12-13T07:52:26.554297Z'
+                updated_at: '2026-12-13T07:52:26.554297Z'
+        '400':
+          description: Невалидные данные
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 400
+                message: invalid request
+                details: 'Key: ''RegisterRequest.Email'' Error:Field validation for ''Email'' failed on the ''email'' tag
+
+                  Key: ''RegisterRequest.Password'' Error:Field validation for ''Password'' failed on the ''min'' tag
+
+                  Key: ''RegisterRequest.FullName'' Error:Field validation for ''FullName'' failed on the ''required'' tag'
+        '409':
+          description: Email или телефон заняты
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 409
+                message: email or phone already taken
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            example:
+              email: owner1797148346@rental.local
+              password: secret123
+              full_name: Иван Владельцев
+  /api/v1/auth/login:
+    post:
+      tags:
+      - Auth
+      summary: 'Вход: получение JWT'
+      operationId: postAuthLogin
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+              example:
+                access_token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjE3OTcyMzQ3NDYsInVzZXJfaWQiOiI4ZjA1MTJmMy0xMzFmLTRmYTQtYjhlNy02MTIwODhhNTFlOTQifQ.hLT0F3e8CE9rTfElqPMuUGYAR2dLSr0RITwruEWjaqU
+        '401':
+          description: Неверный email или пароль
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 401
+                message: invalid credentials
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              email: owner1797148346@rental.local
+              password: secret123
+  /api/v1/users/me:
+    get:
+      tags:
+      - Users
+      summary: Профиль текущего пользователя
+      operationId: getUsersMe
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+              example:
+                id: 8f0512f3-131f-4fa4-b8e7-612088a51e94
+                email: owner1797148346@rental.local
+                full_name: Иван Владельцев
+                is_active: true
+                created_at: '2026-12-13T07:52:26.554297Z'
+                updated_at: '2026-12-13T07:52:26.554297Z'
+        '401':
+          description: Нет или недействителен JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                code: 401
+                message: missing authorization header
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Токен из POST /api/v1/auth/login
+  schemas:
+    Error:
+      type: object
+      description: Единый формат ошибки всех сервисов
+      required:
+      - code
+      - message
+      properties:
+        code:
+          type: integer
+          description: HTTP-код
+        message:
+          type: string
+        details:
+          description: подробности (например, ошибки валидации)
+    Health:
+      type: object
+      properties:
+        service:
+          type: string
+        status:
+          type: string
+          enum:
+          - ok
+        version:
+          type: string
+          description: версия сборки (sha-<коммит> в CI)
+    LoginRequest:
+      type: object
+      required:
+      - email
+      - password
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          format: password
+    RegisterRequest:
+      type: object
+      required:
+      - email
+      - password
+      - full_name
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 6
+          format: password
+        full_name:
+          type: string
+        phone:
+          type: string
+          nullable: true
+    TokenResponse:
+      type: object
+      required:
+      - access_token
+      properties:
+        access_token:
+          type: string
+          description: JWT (HS256), срок жизни 24 ч
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+          nullable: true
+        full_name:
+          type: string
+        is_active:
+          type: boolean
+        created_at: &id001
+          type: string
+          format: date-time
+        updated_at: *id001

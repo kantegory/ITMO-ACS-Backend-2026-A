@@ -1,0 +1,82 @@
+# Мониторинг из ЛР6, перенесённый в кластер: Prometheus + node-exporter (DaemonSet на всех нодах)
+# + kube-state-metrics + Grafana. Алерты на почту остаются в ЛР6; здесь — сбор и дашборды.
+fullnameOverride: monitoring
+alertmanager: { enabled: false }
+kubeEtcd: { enabled: false }
+kubeControllerManager: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeProxy: { enabled: false }
+
+prometheus:
+  prometheusSpec:
+    retention: 3d
+    resources:
+      requests: { cpu: 100m, memory: 512Mi }
+      limits: { memory: 1Gi }
+    # подхватывать ServiceMonitor'ы всех релизов, а не только с меткой release
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    # те же healthcheck'и, что в ЛР6 (метки service/probe), но по DNS-именам сервисов кластера
+    additionalScrapeConfigs:
+      - job_name: health-http
+        metrics_path: /probe
+        params: { module: [http_health] }
+        static_configs:
+          - { targets: ["http://api-gateway.rental.svc:8080/health"], labels: { service: api-gateway, probe: http } }
+          - { targets: ["http://user-service.rental.svc:8081/health"], labels: { service: user-service, probe: http } }
+          - { targets: ["http://property-service.rental.svc:8082/health"], labels: { service: property-service, probe: http } }
+          - { targets: ["http://booking-service.rental.svc:8083/health"], labels: { service: booking-service, probe: http } }
+          - { targets: ["http://chat-service.rental.svc:8084/health"], labels: { service: chat-service, probe: http } }
+        relabel_configs: &bb
+          - { source_labels: [__address__], target_label: __param_target }
+          - { source_labels: [__param_target], target_label: instance }
+          - { target_label: __address__, replacement: blackbox-prometheus-blackbox-exporter.monitoring.svc:9115 }
+      - job_name: health-grpc
+        metrics_path: /probe
+        params: { module: [grpc_health] }
+        static_configs:
+          - { targets: ["property-service.rental.svc:9082"], labels: { service: property-service-grpc, probe: grpc } }
+          - { targets: ["booking-service.rental.svc:9083"], labels: { service: booking-service-grpc, probe: grpc } }
+        relabel_configs: *bb
+      - job_name: health-tcp
+        metrics_path: /probe
+        params: { module: [tcp_connect] }
+        static_configs:
+          - { targets: ["postgres.rental.svc:5432"], labels: { service: postgres, probe: tcp } }
+          - { targets: ["rabbitmq.rental.svc:5672"], labels: { service: rabbitmq, probe: tcp } }
+        relabel_configs: *bb
+
+grafana:
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  grafana.ini:
+    server:
+      root_url: https://grafana.localtest.me/
+    analytics: { reporting_enabled: false, check_for_updates: false }
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    annotations: { cert-manager.io/cluster-issuer: rental-ca }
+    hosts: [grafana.localtest.me]
+    tls: [{ secretName: grafana-tls, hosts: [grafana.localtest.me] }]
+  additionalDataSources:
+    - name: Loki
+      uid: loki
+      type: loki
+      access: proxy
+      url: http://loki.monitoring.svc:3100
+      jsonData: { maxLines: 2000 }
+  # дашборды из ConfigMap'ов с меткой grafana_dashboard (дашборд ЛР6 кладёт scripts/up.sh)
+  sidecar:
+    dashboards: { enabled: true, label: grafana_dashboard, searchNamespace: ALL, folderAnnotation: grafana_folder }
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+
+prometheus-node-exporter:
+  resources:
+    requests: { cpu: 20m, memory: 32Mi }
+kube-state-metrics:
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }

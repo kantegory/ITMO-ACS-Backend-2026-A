@@ -1,0 +1,47 @@
+digraph net {
+  graph [rankdir=TB, fontname="Helvetica", fontsize=11, compound=true, nodesep=0.3, ranksep=0.45, bgcolor="white", pad=0.2];
+  node  [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=10, fillcolor="#eef3fb", color="#4a6fa5"];
+  edge  [fontname="Helvetica", fontsize=9, color="#555555"];
+
+  internet [label="Интернет", shape=oval, fillcolor="#fff4e0", color="#c08a2b"];
+  dns      [label="Cloud DNS\nrental.zzisst.space → A", fillcolor="#fff4e0", color="#c08a2b"];
+  nlb      [label="Network Load Balancer\nстатический IP, :80/:443", fillcolor="#e8f6ee", color="#2f8a57"];
+
+  subgraph cluster_vpc {
+    label="VPC rental-prod-net (10.10.0.0/16)"; style="rounded"; color="#4a6fa5"; fontname="Helvetica"; fontsize=11;
+
+    subgraph cluster_a {
+      label="ru-central1-a · 10.10.1.0/24"; style="rounded,dashed"; color="#999999";
+      ma [label="master (регион.)", fillcolor="#f6effb", color="#7d4fa5"];
+      na [label="node-a\nsg: k8s-main, k8s-public"];
+      pga [label="PostgreSQL\nmaster", shape=cylinder, fillcolor="#f2f2f2", color="#777777"];
+    }
+    subgraph cluster_b {
+      label="ru-central1-b · 10.10.2.0/24"; style="rounded,dashed"; color="#999999";
+      mb [label="master (регион.)", fillcolor="#f6effb", color="#7d4fa5"];
+      nb [label="node-b"];
+      pgb [label="PostgreSQL\nреплика", shape=cylinder, fillcolor="#f2f2f2", color="#777777"];
+    }
+    subgraph cluster_d {
+      label="ru-central1-d · 10.10.3.0/24"; style="rounded,dashed"; color="#999999";
+      md [label="master (регион.)", fillcolor="#f6effb", color="#7d4fa5"];
+      nd [label="node-d"];
+    }
+    nat [label="NAT-шлюз\n(исходящий трафик нод)", fillcolor="#fdeceb", color="#b4493f"];
+  }
+
+  cr   [label="Container Registry", fillcolor="#f2f2f2", color="#777777"];
+  s3   [label="Object Storage\nmedia · loki · tfstate", fillcolor="#f2f2f2", color="#777777"];
+  lbx  [label="Lockbox\nсекреты", fillcolor="#f2f2f2", color="#777777"];
+
+  internet -> dns [style=dashed, label="резолв"];
+  internet -> nlb [label="HTTPS"];
+  nlb -> na; nlb -> nb; nlb -> nd;
+  na -> pga [label="6432\nsg: db", fontsize=8];
+  nb -> pga [style=dotted];
+  pga -> pgb [label="репликация", style=dashed];
+  na -> nat [style=dotted]; nb -> nat [style=dotted]; nd -> nat [style=dotted];
+  nat -> cr [label="pull образов", style=dashed];
+  nd -> s3 [style=dashed, label="логи, фото"];
+  nb -> lbx [style=dashed, label="External Secrets"];
+}
