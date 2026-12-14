@@ -1,0 +1,2901 @@
+openapi: 3.0.3
+info:
+  title: API бронирования столиков
+  version: 1.0.0
+  description: Внешний контракт API Gateway. Роль ADMIN нужна для маршрутов /api/v1/admin. Внутренние вызовы сервисов
+    описаны в разделе «Архитектура» портала.
+servers:
+- url: https://31-76-75-202.sslip.io
+  description: K3s на it-garage
+- url: http://127.0.0.1:8200
+  description: Локальный Docker Compose
+security: []
+tags:
+- name: Gateway
+  description: Проверка процесса Gateway.
+- name: Identity
+  description: Регистрация, вход и профиль пользователя.
+- name: Справочники
+  description: Значения, используемые в запросах к сервисам.
+- name: Catalog
+  description: Каталог ресторанов, адреса, публикация и фотографии.
+- name: Menu
+  description: Категории меню и блюда.
+- name: Reservation
+  description: Доступность столов, бронирования и статусы.
+- name: Review
+  description: Отзывы и обновление рейтинга ресторана.
+paths:
+  /health:
+    get:
+      operationId: gatewayHealth
+      tags:
+      - Gateway
+      summary: Проверить API Gateway
+      description: Проверяет ответ процесса Gateway. Для проверки сервисов используйте сценарий бронирования.
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/auth/register:
+    post:
+      operationId: registerUser
+      tags:
+      - Identity
+      summary: Зарегистрировать пользователя
+      description: Пароль и подтверждение совпадают. Email и телефон должны быть уникальными.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Ресурс создан.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AuthResult'
+                required:
+                - data
+        '409':
+          $ref: '#/components/responses/HTTP409'
+        '422':
+          description: Ошибка проверки входных данных.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: VALIDATION_ERROR
+                  message: Email and password are required
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/auth/login:
+    post:
+      operationId: loginUser
+      tags:
+      - Identity
+      summary: Войти и получить токены
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AuthResult'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/auth/logout:
+    post:
+      operationId: logoutUser
+      tags:
+      - Identity
+      summary: Завершить сеанс на клиенте
+      description: Сервер подтверждает запрос. Клиент удаляет токены. Выданный JWT не отзывается.
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message:
+                    type: string
+                    example: Logged out successfully
+                required:
+                - message
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/users/me:
+    get:
+      operationId: readProfile
+      tags:
+      - Identity
+      summary: Прочитать свой профиль
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/UserProfile'
+                required:
+                - data
+        '401':
+          description: Требуется действующий токен или верные данные для входа.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: UNAUTHORIZED
+                  message: Authorization header is required
+        '500':
+          $ref: '#/components/responses/HTTP500'
+    patch:
+      operationId: updateProfile
+      tags:
+      - Identity
+      summary: Изменить свой профиль
+      description: Для смены пароля передайте currentPassword и password. Email не меняется.
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfilePatch'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/UserProfile'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '409':
+          $ref: '#/components/responses/HTTP409'
+        '422':
+          $ref: '#/components/responses/HTTP422'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/reference/cuisines:
+    get:
+      operationId: listCuisines
+      tags:
+      - Справочники
+      summary: Получить кухни
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Cuisine'
+                required:
+                - data
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/reference/locations:
+    get:
+      operationId: listLocations
+      tags:
+      - Справочники
+      summary: Получить адреса
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Location'
+                required:
+                - data
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/reference/price-categories:
+    get:
+      operationId: listPrices
+      tags:
+      - Справочники
+      summary: Получить ценовые категории
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CodeLabel'
+                required:
+                - data
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/reference/reservation-statuses:
+    get:
+      operationId: listReservationStatuses
+      tags:
+      - Справочники
+      summary: Получить статусы брони
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CodeLabel'
+                required:
+                - data
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/reference/roles:
+    get:
+      operationId: listRoles
+      tags:
+      - Справочники
+      summary: Получить роли
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CodeLabel'
+                required:
+                - data
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/restaurants:
+    get:
+      operationId: listRestaurants
+      tags:
+      - Catalog
+      summary: Найти опубликованные рестораны
+      description: 'Проверка свободных столов выполняется при передаче всех трёх параметров: reservationDate, reservationTime
+        и guestsCount. В этом случае фильтруется текущая страница, а meta содержит счётчики каталога до проверки
+        доступности.'
+      parameters:
+      - name: page
+        in: query
+        description: Номер страницы.
+        required: false
+        schema:
+          type: integer
+          example: 1
+          minimum: 1
+          default: 1
+      - name: limit
+        in: query
+        description: Максимум записей на страницу.
+        required: false
+        schema:
+          type: integer
+          example: 20
+          minimum: 1
+          maximum: 100
+          default: 20
+      - name: city
+        in: query
+        description: Часть названия города без учёта регистра.
+        required: false
+        schema:
+          type: string
+          example: Санкт-Петербург
+      - name: district
+        in: query
+        description: Часть названия района без учёта регистра.
+        required: false
+        schema:
+          type: string
+          example: Центральный
+      - name: metroStation
+        in: query
+        description: Часть названия станции метро без учёта регистра.
+        required: false
+        schema:
+          type: string
+          example: Площадь Восстания
+      - name: cuisineId
+        in: query
+        description: UUID кухни из справочника.
+        required: false
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      - name: priceCategory
+        in: query
+        description: Ценовая категория.
+        required: false
+        schema:
+          $ref: '#/components/schemas/PriceCategory'
+      - name: reservationDate
+        in: query
+        description: Дата (YYYY-MM-DD).
+        required: false
+        schema:
+          type: string
+          format: date
+          example: '2026-12-20'
+      - name: reservationTime
+        in: query
+        description: Время ресторана (HH:mm).
+        required: false
+        schema:
+          type: string
+          pattern: ^\d{2}:\d{2}$
+          example: '18:30'
+      - name: guestsCount
+        in: query
+        description: Число гостей.
+        required: false
+        schema:
+          type: integer
+          example: 2
+          minimum: 1
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Restaurant'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+                required:
+                - data
+                - meta
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/restaurants/{restaurantId}:
+    get:
+      operationId: readRestaurant
+      tags:
+      - Catalog
+      summary: Открыть карточку ресторана
+      description: Gateway собирает данные каталога, меню, столы и сводку отзывов. Поля data.avgRating и data.reviewsCount
+        обновляются в каталоге через RabbitMQ.
+      parameters:
+      - name: restaurantId
+        in: path
+        description: Идентификатор ресурса (UUID).
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/RestaurantDetail'
+                required:
+                - data
+        '404':
+          $ref: '#/components/responses/HTTP404'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/restaurants/{restaurantId}/menu:
+    get:
+      operationId: readMenu
+      tags:
+      - Menu
+      summary: Получить меню ресторана
+      description: Пустой массив означает, что меню для указанного UUID отсутствует.
+      parameters:
+      - name: restaurantId
+        in: path
+        description: Идентификатор ресурса (UUID).
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MenuCategory'
+                  restaurantId:
+                    type: string
+                    format: uuid
+                    example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+                required:
+                - data
+                - restaurantId
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/restaurants/{restaurantId}/photos:
+    get:
+      operationId: listPhotos
+      tags:
+      - Catalog
+      summary: Получить фотографии ресторана
+      parameters:
+      - name: restaurantId
+        in: path
+        description: Идентификатор ресурса (UUID).
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Photo'
+                  restaurantId:
+                    type: string
+                    format: uuid
+                    example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+                required:
+                - data
+                - restaurantId
+        '404':
+          $ref: '#/components/responses/HTTP404'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/restaurants/{restaurantId}/reviews:
+    get:
+      operationId: listReviews
+      tags:
+      - Review
+      summary: Получить отзывы о ресторане
+      parameters:
+      - name: restaurantId
+        in: path
+        description: Идентификатор ресурса (UUID).
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      - name: page
+        in: query
+        description: Номер страницы.
+        required: false
+        schema:
+          type: integer
+          example: 1
+          minimum: 1
+          default: 1
+      - name: limit
+        in: query
+        description: Максимум записей на страницу.
+        required: false
+        schema:
+          type: integer
+          example: 20
+          minimum: 1
+          maximum: 100
+          default: 20
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Review'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+                required:
+                - data
+                - meta
+        '500':
+          $ref: '#/components/responses/HTTP500'
+    post:
+      operationId: createReview
+      tags:
+      - Review
+      summary: Оставить отзыв
+      description: Один отзыв на пользователя и ресторан. После записи запускается пересчёт каталожного рейтинга.
+      parameters:
+      - name: restaurantId
+        in: path
+        description: Идентификатор ресурса (UUID).
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateReview'
+      responses:
+        '201':
+          description: Ресурс создан.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Review'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '404':
+          $ref: '#/components/responses/HTTP404'
+        '409':
+          $ref: '#/components/responses/HTTP409'
+        '422':
+          $ref: '#/components/responses/HTTP422'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/restaurants/{restaurantId}/reviews/{reviewId}:
+    patch:
+      operationId: updateReview
+      tags:
+      - Review
+      summary: Изменить отзыв
+      description: Доступно автору отзыва и администратору.
+      parameters:
+      - name: restaurantId
+        in: path
+        description: Идентификатор ресурса (UUID).
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      - name: reviewId
+        in: path
+        description: Идентификатор ресурса (UUID).
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchReview'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Review'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '403':
+          $ref: '#/components/responses/HTTP403'
+        '404':
+          $ref: '#/components/responses/HTTP404'
+        '409':
+          $ref: '#/components/responses/HTTP409'
+        '422':
+          $ref: '#/components/responses/HTTP422'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/restaurants/{restaurantId}/availability:
+    get:
+      operationId: readAvailability
+      tags:
+      - Reservation
+      summary: Проверить наличие свободных столов
+      description: Возвращает активные столы подходящей вместимости без брони PENDING или CONFIRMED на указанные
+        дату и время.
+      parameters:
+      - name: restaurantId
+        in: path
+        description: Идентификатор ресурса (UUID).
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      - name: reservationDate
+        in: query
+        description: Дата (YYYY-MM-DD).
+        required: true
+        schema:
+          type: string
+          format: date
+          example: '2026-12-20'
+      - name: reservationTime
+        in: query
+        description: Время ресторана (HH:mm).
+        required: true
+        schema:
+          type: string
+          pattern: ^\d{2}:\d{2}$
+          example: '18:30'
+      - name: guestsCount
+        in: query
+        description: Число гостей.
+        required: true
+        schema:
+          type: integer
+          example: 2
+          minimum: 1
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TableSummary'
+                  restaurantId:
+                    type: string
+                    format: uuid
+                    example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+                  reservationDate:
+                    type: string
+                    format: date
+                    example: '2026-12-20'
+                  reservationTime:
+                    type: string
+                    pattern: ^\d{2}:\d{2}$
+                    example: '18:30'
+                  guestsCount:
+                    type: integer
+                    example: 2
+                    minimum: 1
+                required:
+                - data
+                - restaurantId
+                - reservationDate
+                - reservationTime
+                - guestsCount
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/reservations:
+    get:
+      operationId: listReservations
+      tags:
+      - Reservation
+      summary: Посмотреть список бронирований
+      description: Пользователь видит свои записи. Администратор видит все.
+      parameters:
+      - name: page
+        in: query
+        description: Номер страницы.
+        required: false
+        schema:
+          type: integer
+          example: 1
+          minimum: 1
+          default: 1
+      - name: limit
+        in: query
+        description: Максимум записей на страницу.
+        required: false
+        schema:
+          type: integer
+          example: 20
+          minimum: 1
+          maximum: 100
+          default: 20
+      - name: status
+        in: query
+        description: Фильтр по статусу.
+        required: false
+        schema:
+          $ref: '#/components/schemas/ReservationStatus'
+      - name: fromDate
+        in: query
+        description: Начальная дата включительно.
+        required: false
+        schema:
+          type: string
+          format: date
+          example: '2026-12-20'
+      - name: toDate
+        in: query
+        description: Конечная дата включительно.
+        required: false
+        schema:
+          type: string
+          format: date
+          example: '2026-12-20'
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Reservation'
+                  meta:
+                    $ref: '#/components/schemas/Meta'
+                required:
+                - data
+                - meta
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+    post:
+      operationId: createReservation
+      tags:
+      - Reservation
+      summary: Забронировать стол
+      description: Новая бронь имеет статус PENDING.
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateReservation'
+      responses:
+        '201':
+          description: Ресурс создан.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Reservation'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '404':
+          $ref: '#/components/responses/HTTP404'
+        '409':
+          $ref: '#/components/responses/HTTP409'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/reservations/{reservationId}:
+    get:
+      operationId: readReservation
+      tags:
+      - Reservation
+      summary: Открыть бронирование
+      description: Доступно владельцу и администратору.
+      parameters:
+      - name: reservationId
+        in: path
+        description: Идентификатор ресурса (UUID).
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Reservation'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '403':
+          $ref: '#/components/responses/HTTP403'
+        '404':
+          $ref: '#/components/responses/HTTP404'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+    patch:
+      operationId: updateReservation
+      tags:
+      - Reservation
+      summary: Изменить бронирование
+      description: Доступно владельцу и администратору. Отменённую или завершённую бронь изменить нельзя.
+      parameters:
+      - name: reservationId
+        in: path
+        description: Идентификатор ресурса (UUID).
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchReservation'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Reservation'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '403':
+          $ref: '#/components/responses/HTTP403'
+        '404':
+          $ref: '#/components/responses/HTTP404'
+        '409':
+          $ref: '#/components/responses/HTTP409'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/reservations/{reservationId}/cancel:
+    post:
+      operationId: cancelReservation
+      tags:
+      - Reservation
+      summary: Отменить бронирование
+      description: Доступно владельцу и администратору. Отменённую или завершённую бронь отменить нельзя.
+      parameters:
+      - name: reservationId
+        in: path
+        description: Идентификатор ресурса (UUID).
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelReservation'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Reservation'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '403':
+          $ref: '#/components/responses/HTTP403'
+        '404':
+          $ref: '#/components/responses/HTTP404'
+        '409':
+          $ref: '#/components/responses/HTTP409'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/admin/locations:
+    post:
+      operationId: createLocation
+      tags:
+      - Catalog
+      summary: Добавить адрес
+      description: Требуется токен администратора.
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateLocation'
+      responses:
+        '201':
+          description: Ресурс создан.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Location'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '403':
+          $ref: '#/components/responses/HTTP403'
+        '409':
+          $ref: '#/components/responses/HTTP409'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/admin/locations/{locationId}:
+    patch:
+      operationId: updateLocation
+      tags:
+      - Catalog
+      summary: Изменить адрес
+      description: Требуется токен администратора.
+      parameters:
+      - name: locationId
+        in: path
+        description: Идентификатор ресурса (UUID).
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchLocation'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Location'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '403':
+          $ref: '#/components/responses/HTTP403'
+        '404':
+          $ref: '#/components/responses/HTTP404'
+        '409':
+          $ref: '#/components/responses/HTTP409'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/admin/restaurants:
+    post:
+      operationId: createRestaurant
+      tags:
+      - Catalog
+      summary: Добавить ресторан
+      description: Требуется токен администратора.
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRestaurant'
+      responses:
+        '201':
+          description: Ресурс создан.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Restaurant'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '403':
+          $ref: '#/components/responses/HTTP403'
+        '404':
+          $ref: '#/components/responses/HTTP404'
+        '409':
+          $ref: '#/components/responses/HTTP409'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/admin/restaurants/{restaurantId}:
+    patch:
+      operationId: updateRestaurant
+      tags:
+      - Catalog
+      summary: Изменить ресторан
+      description: Требуется токен администратора.
+      parameters:
+      - name: restaurantId
+        in: path
+        description: Идентификатор ресурса (UUID).
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchRestaurant'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Restaurant'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '403':
+          $ref: '#/components/responses/HTTP403'
+        '404':
+          $ref: '#/components/responses/HTTP404'
+        '409':
+          $ref: '#/components/responses/HTTP409'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/admin/restaurants/{restaurantId}/publication:
+    patch:
+      operationId: publishRestaurant
+      tags:
+      - Catalog
+      summary: Изменить видимость ресторана
+      description: Требуется токен администратора.
+      parameters:
+      - name: restaurantId
+        in: path
+        description: Идентификатор ресурса (UUID).
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Publication'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Restaurant'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '403':
+          $ref: '#/components/responses/HTTP403'
+        '404':
+          $ref: '#/components/responses/HTTP404'
+        '409':
+          $ref: '#/components/responses/HTTP409'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/admin/restaurants/{restaurantId}/photos:
+    post:
+      operationId: createPhoto
+      tags:
+      - Catalog
+      summary: Добавить фотографию
+      description: Требуется токен администратора.
+      parameters:
+      - name: restaurantId
+        in: path
+        description: Идентификатор ресурса (UUID).
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePhoto'
+      responses:
+        '201':
+          description: Ресурс создан.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Photo'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '403':
+          $ref: '#/components/responses/HTTP403'
+        '404':
+          $ref: '#/components/responses/HTTP404'
+        '409':
+          $ref: '#/components/responses/HTTP409'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/admin/photos/{photoId}:
+    patch:
+      operationId: updatePhoto
+      tags:
+      - Catalog
+      summary: Изменить фотографию
+      description: Требуется токен администратора.
+      parameters:
+      - name: photoId
+        in: path
+        description: Идентификатор ресурса (UUID).
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchPhoto'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Photo'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '403':
+          $ref: '#/components/responses/HTTP403'
+        '404':
+          $ref: '#/components/responses/HTTP404'
+        '409':
+          $ref: '#/components/responses/HTTP409'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/admin/restaurants/{restaurantId}/tables:
+    post:
+      operationId: createTable
+      tags:
+      - Reservation
+      summary: Добавить стол
+      description: Требуется токен администратора.
+      parameters:
+      - name: restaurantId
+        in: path
+        description: Идентификатор ресурса (UUID).
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTable'
+      responses:
+        '201':
+          description: Ресурс создан.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Table'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '403':
+          $ref: '#/components/responses/HTTP403'
+        '404':
+          $ref: '#/components/responses/HTTP404'
+        '409':
+          $ref: '#/components/responses/HTTP409'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/admin/tables/{tableId}:
+    patch:
+      operationId: updateTable
+      tags:
+      - Reservation
+      summary: Изменить стол
+      description: Требуется токен администратора.
+      parameters:
+      - name: tableId
+        in: path
+        description: Идентификатор ресурса (UUID).
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchTable'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Table'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '403':
+          $ref: '#/components/responses/HTTP403'
+        '404':
+          $ref: '#/components/responses/HTTP404'
+        '409':
+          $ref: '#/components/responses/HTTP409'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/admin/reservations/{reservationId}/status:
+    patch:
+      operationId: setReservationStatus
+      tags:
+      - Reservation
+      summary: Установить статус брони
+      description: Требуется токен администратора.
+      parameters:
+      - name: reservationId
+        in: path
+        description: Идентификатор ресурса (UUID).
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReservationStatusChange'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Reservation'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '403':
+          $ref: '#/components/responses/HTTP403'
+        '404':
+          $ref: '#/components/responses/HTTP404'
+        '409':
+          $ref: '#/components/responses/HTTP409'
+        '422':
+          $ref: '#/components/responses/HTTP422'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/admin/restaurants/{restaurantId}/menu-categories:
+    post:
+      operationId: createMenuCategory
+      tags:
+      - Menu
+      summary: Добавить категорию меню
+      description: Требуется токен администратора.
+      parameters:
+      - name: restaurantId
+        in: path
+        description: Идентификатор ресурса (UUID).
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMenuCategory'
+      responses:
+        '201':
+          description: Ресурс создан.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MenuCategory'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '403':
+          $ref: '#/components/responses/HTTP403'
+        '404':
+          $ref: '#/components/responses/HTTP404'
+        '409':
+          $ref: '#/components/responses/HTTP409'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/admin/menu-categories/{menuCategoryId}:
+    patch:
+      operationId: updateMenuCategory
+      tags:
+      - Menu
+      summary: Изменить категорию меню
+      description: Требуется токен администратора.
+      parameters:
+      - name: menuCategoryId
+        in: path
+        description: Идентификатор ресурса (UUID).
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchMenuCategory'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MenuCategory'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '403':
+          $ref: '#/components/responses/HTTP403'
+        '404':
+          $ref: '#/components/responses/HTTP404'
+        '409':
+          $ref: '#/components/responses/HTTP409'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/admin/menu-categories/{menuCategoryId}/items:
+    post:
+      operationId: createMenuItem
+      tags:
+      - Menu
+      summary: Добавить блюдо
+      description: Требуется токен администратора.
+      parameters:
+      - name: menuCategoryId
+        in: path
+        description: Идентификатор ресурса (UUID).
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMenuItem'
+      responses:
+        '201':
+          description: Ресурс создан.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MenuItem'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '403':
+          $ref: '#/components/responses/HTTP403'
+        '404':
+          $ref: '#/components/responses/HTTP404'
+        '409':
+          $ref: '#/components/responses/HTTP409'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+  /api/v1/admin/menu-items/{menuItemId}:
+    patch:
+      operationId: updateMenuItem
+      tags:
+      - Menu
+      summary: Изменить блюдо
+      description: Требуется токен администратора.
+      parameters:
+      - name: menuItemId
+        in: path
+        description: Идентификатор ресурса (UUID).
+        required: true
+        schema:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+      security:
+      - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchMenuItem'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          headers:
+            x-request-id:
+              description: Идентификатор HTTP-запроса.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MenuItem'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/HTTP401'
+        '403':
+          $ref: '#/components/responses/HTTP403'
+        '404':
+          $ref: '#/components/responses/HTTP404'
+        '409':
+          $ref: '#/components/responses/HTTP409'
+        '500':
+          $ref: '#/components/responses/HTTP500'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Role:
+      type: string
+      enum:
+      - ADMIN
+      - USER
+      example: ADMIN
+    PriceCategory:
+      type: string
+      enum:
+      - LOW
+      - MEDIUM
+      - HIGH
+      example: LOW
+    ReservationStatus:
+      type: string
+      enum:
+      - PENDING
+      - CONFIRMED
+      - CANCELLED
+      - COMPLETED
+      example: PENDING
+    UserProfile:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+        role:
+          $ref: '#/components/schemas/Role'
+        firstName:
+          type: string
+          example: Анна
+        lastName:
+          type: string
+          example: Соколова
+        email:
+          type: string
+          format: email
+          example: demo@example.com
+        phone:
+          type: string
+          pattern: ^\+?[0-9]{10,15}$
+          example: '+79990001122'
+        isVerified:
+          type: boolean
+          example: false
+        createdAt:
+          type: string
+          format: date-time
+          example: '2026-12-04T10:00:00Z'
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+          example: '2026-12-04T10:00:00Z'
+          nullable: true
+      required:
+      - id
+      - role
+      - firstName
+      - lastName
+      - email
+      - phone
+      - isVerified
+      - createdAt
+      - updatedAt
+    UserSummary:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+        role:
+          $ref: '#/components/schemas/Role'
+        firstName:
+          type: string
+          example: Анна
+        lastName:
+          type: string
+          example: Соколова
+        email:
+          type: string
+          format: email
+          example: demo@example.com
+        phone:
+          type: string
+          pattern: ^\+?[0-9]{10,15}$
+          example: '+79990001122'
+      required:
+      - id
+    Tokens:
+      type: object
+      properties:
+        accessToken:
+          type: string
+          example: ACCESS_TOKEN
+        refreshToken:
+          type: string
+          example: REFRESH_TOKEN
+        tokenType:
+          type: string
+          enum:
+          - Bearer
+          example: Bearer
+        expiresIn:
+          type: integer
+          example: 3600
+      required:
+      - accessToken
+      - refreshToken
+      - tokenType
+      - expiresIn
+    AuthResult:
+      type: object
+      properties:
+        user:
+          $ref: '#/components/schemas/UserProfile'
+        tokens:
+          $ref: '#/components/schemas/Tokens'
+      required:
+      - user
+      - tokens
+    Location:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+        city:
+          type: string
+          example: Санкт-Петербург
+        address:
+          type: string
+          example: Учебная улица, 10
+        district:
+          type: string
+          example: Центральный
+        metroStation:
+          type: string
+          example: Площадь Восстания
+        createdAt:
+          type: string
+          format: date-time
+          example: '2026-12-04T10:00:00Z'
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+          example: '2026-12-04T10:00:00Z'
+          nullable: true
+      required:
+      - id
+      - city
+      - address
+      - createdAt
+      - updatedAt
+    Cuisine:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+        title:
+          type: string
+          example: Итальянская
+        createdAt:
+          type: string
+          format: date-time
+          example: '2026-12-04T10:00:00Z'
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+          example: '2026-12-04T10:00:00Z'
+          nullable: true
+      required:
+      - id
+      - title
+      - createdAt
+      - updatedAt
+    Photo:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+        imageUrl:
+          type: string
+          format: uri
+          example: https://example.com/photo.jpg
+        isMain:
+          type: boolean
+          example: true
+        createdAt:
+          type: string
+          format: date-time
+          example: '2026-12-04T10:00:00Z'
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+          example: '2026-12-04T10:00:00Z'
+          nullable: true
+      required:
+      - id
+      - imageUrl
+      - isMain
+      - createdAt
+      - updatedAt
+    Restaurant:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+        title:
+          type: string
+          example: Учебный ресторан
+        description:
+          type: string
+          example: Столики в основном зале
+          nullable: true
+        phone:
+          type: string
+          pattern: ^\+?[0-9]{10,15}$
+          example: '+79990001122'
+        email:
+          type: string
+          format: email
+          example: demo@example.com
+          nullable: true
+        openTime:
+          type: string
+          pattern: ^\d{2}:\d{2}$
+          example: '10:00'
+        closeTime:
+          type: string
+          pattern: ^\d{2}:\d{2}$
+          example: '23:00'
+        priceCategory:
+          $ref: '#/components/schemas/PriceCategory'
+        avgRating:
+          type: number
+          example: 5
+          minimum: 0
+          maximum: 5
+        reviewsCount:
+          type: integer
+          example: 1
+          minimum: 0
+        isPublished:
+          type: boolean
+          example: true
+        location:
+          $ref: '#/components/schemas/Location'
+        cuisines:
+          type: array
+          items:
+            $ref: '#/components/schemas/Cuisine'
+        mainPhoto:
+          $ref: '#/components/schemas/Photo'
+        photos:
+          type: array
+          items:
+            $ref: '#/components/schemas/Photo'
+        createdAt:
+          type: string
+          format: date-time
+          example: '2026-12-04T10:00:00Z'
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+          example: '2026-12-04T10:00:00Z'
+          nullable: true
+      required:
+      - id
+      - title
+      - phone
+      - openTime
+      - closeTime
+      - priceCategory
+      - avgRating
+      - reviewsCount
+      - isPublished
+      - location
+      - cuisines
+      - photos
+      - createdAt
+      - updatedAt
+    RatingSummary:
+      type: object
+      properties:
+        totalReviews:
+          type: integer
+          example: 1
+          minimum: 0
+        avgRating:
+          type: number
+          example: 5
+          minimum: 0
+          maximum: 5
+      required:
+      - totalReviews
+      - avgRating
+    RestaurantDetail:
+      allOf:
+      - $ref: '#/components/schemas/Restaurant'
+      - type: object
+        properties:
+          menu:
+            type: array
+            items:
+              $ref: '#/components/schemas/MenuCategory'
+          tables:
+            type: array
+            items:
+              $ref: '#/components/schemas/Table'
+          reviewsSummary:
+            $ref: '#/components/schemas/RatingSummary'
+        required:
+        - menu
+        - tables
+        - reviewsSummary
+    MenuItem:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+        title:
+          type: string
+          example: Ризотто
+        description:
+          type: string
+          example: Ризотто с грибами
+          nullable: true
+        price:
+          type: number
+          example: 420
+          minimum: 0
+        weight:
+          type: string
+          example: 250 г
+          nullable: true
+        isAvailable:
+          type: boolean
+          example: true
+        createdAt:
+          type: string
+          format: date-time
+          example: '2026-12-04T10:00:00Z'
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+          example: '2026-12-04T10:00:00Z'
+          nullable: true
+      required:
+      - id
+      - title
+      - price
+      - isAvailable
+      - createdAt
+      - updatedAt
+    MenuCategory:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+        restaurantId:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+        title:
+          type: string
+          example: Горячие блюда
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/MenuItem'
+        createdAt:
+          type: string
+          format: date-time
+          example: '2026-12-04T10:00:00Z'
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+          example: '2026-12-04T10:00:00Z'
+          nullable: true
+      required:
+      - id
+      - restaurantId
+      - title
+      - items
+      - createdAt
+      - updatedAt
+    Table:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+        restaurantId:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+        tableNumber:
+          type: string
+          example: T-01
+        capacity:
+          type: integer
+          example: 4
+          minimum: 1
+        isActive:
+          type: boolean
+          example: true
+        createdAt:
+          type: string
+          format: date-time
+          example: '2026-12-04T10:00:00Z'
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+          example: '2026-12-04T10:00:00Z'
+          nullable: true
+      required:
+      - id
+      - restaurantId
+      - tableNumber
+      - capacity
+      - isActive
+      - createdAt
+      - updatedAt
+    TableSummary:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+        tableNumber:
+          type: string
+          example: T-01
+        capacity:
+          type: integer
+          example: 4
+          minimum: 1
+      required:
+      - id
+      - tableNumber
+      - capacity
+    RestaurantSummary:
+      anyOf:
+      - $ref: '#/components/schemas/Restaurant'
+      - type: object
+        properties:
+          id:
+            type: string
+            format: uuid
+            example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+        required:
+        - id
+      description: При сбое обращения к каталогу может содержать только id.
+    Reservation:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+        user:
+          $ref: '#/components/schemas/UserSummary'
+        restaurant:
+          $ref: '#/components/schemas/RestaurantSummary'
+        table:
+          $ref: '#/components/schemas/TableSummary'
+        status:
+          $ref: '#/components/schemas/ReservationStatus'
+        reservationDate:
+          type: string
+          format: date
+          example: '2026-12-20'
+        reservationTime:
+          type: string
+          pattern: ^\d{2}:\d{2}$
+          example: '18:30'
+        guestsCount:
+          type: integer
+          example: 2
+          minimum: 1
+        comment:
+          type: string
+          example: Место у окна
+        cancelReason:
+          type: string
+          example: Изменились планы
+        createdAt:
+          type: string
+          format: date-time
+          example: '2026-12-04T10:00:00Z'
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+          example: '2026-12-04T10:00:00Z'
+          nullable: true
+      required:
+      - id
+      - user
+      - restaurant
+      - table
+      - status
+      - reservationDate
+      - reservationTime
+      - guestsCount
+      - createdAt
+      - updatedAt
+    Review:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+        restaurantId:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+        user:
+          $ref: '#/components/schemas/UserSummary'
+        rating:
+          type: integer
+          example: 5
+          minimum: 1
+          maximum: 5
+        comment:
+          type: string
+          example: Всё понравилось
+        createdAt:
+          type: string
+          format: date-time
+          example: '2026-12-04T10:00:00Z'
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+          example: '2026-12-04T10:00:00Z'
+          nullable: true
+      required:
+      - id
+      - restaurantId
+      - user
+      - rating
+      - comment
+      - createdAt
+      - updatedAt
+    Meta:
+      type: object
+      properties:
+        page:
+          type: integer
+          example: 1
+        limit:
+          type: integer
+          example: 20
+        totalItems:
+          type: integer
+          example: 1
+          minimum: 0
+        totalPages:
+          type: integer
+          example: 1
+          minimum: 0
+      required:
+      - page
+      - limit
+      - totalItems
+      - totalPages
+    CodeLabel:
+      type: object
+      properties:
+        code:
+          type: string
+          example: PENDING
+        label:
+          type: string
+          example: Pending
+      required:
+      - code
+      - label
+    Health:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+          - ok
+          example: ok
+        service:
+          type: string
+          enum:
+          - api-gateway
+          example: api-gateway
+        version:
+          type: string
+          example: hw6-v1
+      required:
+      - status
+      - service
+      - version
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              example: VALIDATION_ERROR
+            message:
+              type: string
+              example: Rating must be from 1 to 5
+            details:
+              description: Дополнительные данные, если сервис их передал.
+          required:
+          - code
+          - message
+      required:
+      - error
+    RegisterRequest:
+      type: object
+      properties:
+        firstName:
+          type: string
+          example: Анна
+        lastName:
+          type: string
+          example: Соколова
+        email:
+          type: string
+          format: email
+          example: demo@example.com
+        phone:
+          type: string
+          pattern: ^\+?[0-9]{10,15}$
+          example: '+79990001122'
+        password:
+          type: string
+          format: password
+          writeOnly: true
+          description: Пароль вводится локально.
+        passwordConfirmation:
+          type: string
+          format: password
+          writeOnly: true
+          description: Пароль вводится локально.
+      required:
+      - firstName
+      - lastName
+      - email
+      - phone
+      - password
+      - passwordConfirmation
+    LoginRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          example: demo@example.com
+        password:
+          type: string
+          format: password
+          writeOnly: true
+          description: Пароль вводится локально.
+      required:
+      - email
+      - password
+    ProfilePatch:
+      type: object
+      properties:
+        firstName:
+          type: string
+          example: Анна
+        lastName:
+          type: string
+          example: Соколова
+        phone:
+          type: string
+          pattern: ^\+?[0-9]{10,15}$
+          example: '+79990001122'
+        currentPassword:
+          type: string
+          format: password
+          writeOnly: true
+          description: Пароль вводится локально.
+        password:
+          type: string
+          format: password
+          writeOnly: true
+          description: Пароль вводится локально.
+    CreateLocation:
+      type: object
+      properties:
+        city:
+          type: string
+          example: Санкт-Петербург
+        address:
+          type: string
+          example: Учебная улица, 10
+        district:
+          type: string
+          example: Центральный
+        metroStation:
+          type: string
+          example: Площадь Восстания
+      required:
+      - city
+      - address
+    PatchLocation:
+      type: object
+      properties:
+        city:
+          type: string
+          example: Санкт-Петербург
+        address:
+          type: string
+          example: Учебная улица, 10
+        district:
+          type: string
+          example: Центральный
+        metroStation:
+          type: string
+          example: Площадь Восстания
+    CreateRestaurant:
+      type: object
+      properties:
+        locationId:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+        title:
+          type: string
+          example: Учебный ресторан
+        description:
+          type: string
+          example: Столики в основном зале
+          nullable: true
+        phone:
+          type: string
+          pattern: ^\+?[0-9]{10,15}$
+          example: '+79990001122'
+        email:
+          type: string
+          format: email
+          example: demo@example.com
+          nullable: true
+        openTime:
+          type: string
+          pattern: ^\d{2}:\d{2}$
+          example: '10:00'
+        closeTime:
+          type: string
+          pattern: ^\d{2}:\d{2}$
+          example: '23:00'
+        priceCategory:
+          $ref: '#/components/schemas/PriceCategory'
+        cuisineIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+            example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+        isPublished:
+          type: boolean
+          example: false
+      required:
+      - locationId
+      - title
+      - phone
+      - openTime
+      - closeTime
+      - priceCategory
+    PatchRestaurant:
+      type: object
+      properties:
+        locationId:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+        title:
+          type: string
+          example: Учебный ресторан
+        description:
+          type: string
+          example: Столики в основном зале
+          nullable: true
+        phone:
+          type: string
+          pattern: ^\+?[0-9]{10,15}$
+          example: '+79990001122'
+        email:
+          type: string
+          format: email
+          example: demo@example.com
+          nullable: true
+        openTime:
+          type: string
+          pattern: ^\d{2}:\d{2}$
+          example: '10:00'
+        closeTime:
+          type: string
+          pattern: ^\d{2}:\d{2}$
+          example: '23:00'
+        priceCategory:
+          $ref: '#/components/schemas/PriceCategory'
+        cuisineIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+            example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+    CreatePhoto:
+      type: object
+      properties:
+        imageUrl:
+          type: string
+          format: uri
+          example: https://example.com/photo.jpg
+        isMain:
+          type: boolean
+          example: true
+      required:
+      - imageUrl
+    PatchPhoto:
+      type: object
+      properties:
+        imageUrl:
+          type: string
+          format: uri
+          example: https://example.com/photo.jpg
+        isMain:
+          type: boolean
+          example: true
+    CreateMenuCategory:
+      type: object
+      properties:
+        title:
+          type: string
+          example: Горячие блюда
+      required:
+      - title
+    PatchMenuCategory:
+      type: object
+      properties:
+        title:
+          type: string
+          example: Горячие блюда
+    CreateMenuItem:
+      type: object
+      properties:
+        title:
+          type: string
+          example: Ризотто
+        description:
+          type: string
+          example: Ризотто с грибами
+          nullable: true
+        price:
+          type: number
+          example: 420
+          minimum: 0
+        weight:
+          type: string
+          example: 250 г
+          nullable: true
+        isAvailable:
+          type: boolean
+          example: true
+      required:
+      - title
+      - price
+    PatchMenuItem:
+      type: object
+      properties:
+        title:
+          type: string
+          example: Ризотто
+        description:
+          type: string
+          example: Ризотто с грибами
+          nullable: true
+        price:
+          type: number
+          example: 420
+          minimum: 0
+        weight:
+          type: string
+          example: 250 г
+          nullable: true
+        isAvailable:
+          type: boolean
+          example: true
+    CreateTable:
+      type: object
+      properties:
+        tableNumber:
+          type: string
+          example: T-01
+        capacity:
+          type: integer
+          example: 4
+          minimum: 1
+        isActive:
+          type: boolean
+          example: true
+      required:
+      - tableNumber
+      - capacity
+    PatchTable:
+      type: object
+      properties:
+        tableNumber:
+          type: string
+          example: T-01
+        capacity:
+          type: integer
+          example: 4
+          minimum: 1
+        isActive:
+          type: boolean
+          example: true
+    CreateReview:
+      type: object
+      properties:
+        rating:
+          type: integer
+          example: 5
+          minimum: 1
+          maximum: 5
+        comment:
+          type: string
+          example: Всё понравилось
+      required:
+      - rating
+      - comment
+    PatchReview:
+      type: object
+      properties:
+        rating:
+          type: integer
+          example: 5
+          minimum: 1
+          maximum: 5
+        comment:
+          type: string
+          example: Всё понравилось
+    Publication:
+      type: object
+      properties:
+        isPublished:
+          type: boolean
+          example: true
+      required:
+      - isPublished
+    CreateReservation:
+      type: object
+      properties:
+        restaurantId:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+        tableId:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+        reservationDate:
+          type: string
+          format: date
+          example: '2026-12-20'
+        reservationTime:
+          type: string
+          pattern: ^\d{2}:\d{2}$
+          example: '18:30'
+        guestsCount:
+          type: integer
+          example: 2
+          minimum: 1
+        comment:
+          type: string
+          example: Место у окна
+          nullable: true
+      required:
+      - restaurantId
+      - tableId
+      - reservationDate
+      - reservationTime
+      - guestsCount
+    PatchReservation:
+      type: object
+      properties:
+        tableId:
+          type: string
+          format: uuid
+          example: 5f15095f-8fd3-492c-bd7d-73dbb866888e
+        reservationDate:
+          type: string
+          format: date
+          example: '2026-12-20'
+        reservationTime:
+          type: string
+          pattern: ^\d{2}:\d{2}$
+          example: '18:30'
+        guestsCount:
+          type: integer
+          example: 2
+          minimum: 1
+        comment:
+          type: string
+          example: Место у окна
+          nullable: true
+    CancelReservation:
+      type: object
+      properties:
+        reason:
+          type: string
+          example: Изменились планы
+    ReservationStatusChange:
+      type: object
+      properties:
+        status:
+          $ref: '#/components/schemas/ReservationStatus'
+      required:
+      - status
+  responses:
+    HTTP401:
+      description: Требуется действующий токен или верные данные для входа.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    HTTP403:
+      description: У пользователя нет прав на действие.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    HTTP404:
+      description: Запрошенный ресурс не найден.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    HTTP409:
+      description: Действие конфликтует с текущим состоянием или ограничением БД.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    HTTP422:
+      description: Ошибка проверки входных данных.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    HTTP500:
+      description: Сбой API или зависимого сервиса.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'

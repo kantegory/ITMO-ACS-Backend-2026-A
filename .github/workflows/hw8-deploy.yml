@@ -1,0 +1,124 @@
+name: HW8 Deploy to K3s
+
+on:
+  push:
+    branches: [hw8]
+    paths:
+      - '.github/workflows/hw8-deploy.yml'
+      - 'БР1.2/Ермаков_Максим/labs/lab4/src/**'
+      - 'БР1.2/Ермаков_Максим/labs/lab4/tsconfig.json'
+      - 'БР1.2/Ермаков_Максим/labs/lab4/docker/Dockerfile.gateway'
+      - 'БР1.2/Ермаков_Максим/labs/lab4/scripts/smoke-test.mjs'
+      - 'БР1.2/Ермаков_Максим/labs/lab7/dependencies/**'
+      - 'БР1.2/Ермаков_Максим/homeworks/hw8/scripts/prepare-build-context.sh'
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: hw8-lab7-release
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/cheroit/itmo-acs-backend-2026-a/restaurant-booking
+
+jobs:
+  build:
+    name: Build, check and publish
+    if: github.repository == 'Cheroit/ITMO-ACS-Backend-2026-A' && github.ref == 'refs/heads/hw8'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+
+    steps:
+      - name: Check out the release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare the Lab 7 build context
+        run: |
+          bash 'БР1.2/Ермаков_Максим/homeworks/hw8/scripts/prepare-build-context.sh' \
+            "$GITHUB_WORKSPACE" "$RUNNER_TEMP/booking"
+
+      - name: Build the release image
+        run: |
+          docker build --platform linux/amd64 \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$IMAGE:$GITHUB_SHA" "$RUNNER_TEMP/booking"
+
+      - name: Check the six entry points and bcrypt
+        run: |
+          docker run --rm --network none "$IMAGE:$GITHUB_SHA" node -e '
+            const { accessSync } = require("node:fs");
+            accessSync("dist/gateway/app.js");
+            for (const service of ["identity", "catalog", "menu", "reservation", "review"]) {
+              accessSync("dist/services/" + service + "/app.js");
+            }
+            const bcrypt = require("bcrypt");
+            const sample = "hw8-build-check";
+            if (!bcrypt.compareSync(sample, bcrypt.hashSync(sample, 4))) process.exit(1);
+            console.log("Six entry points and bcrypt check passed.");
+          '
+
+      - name: Push to GHCR and record the digest
+        id: publish
+        env:
+          GHCR_WRITE_TOKEN: ${{ github.token }}
+        run: |
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/hw8-docker.XXXXXX")
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          printf '%s\n' "$GHCR_WRITE_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$GITHUB_SHA" | tee "$RUNNER_TEMP/hw8-push.txt"
+          digest=$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}) size: [0-9]+.*/\1/p' "$RUNNER_TEMP/hw8-push.txt" | tail -n 1)
+          [[ $digest =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+          printf 'Published `%s@%s`\n' "$IMAGE" "$digest" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Update Lab 7 and check HTTPS
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      packages: read
+
+    steps:
+      - name: Deploy the exact image digest over SSH
+        env:
+          HW8_SSH_PRIVATE_KEY: ${{ secrets.HW8_SSH_PRIVATE_KEY }}
+          HW8_SSH_KNOWN_HOSTS: ${{ secrets.HW8_SSH_KNOWN_HOSTS }}
+          GHCR_READ_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          [[ $DIGEST =~ ^sha256:[a-f0-9]{64}$ ]]
+          test -n "$HW8_SSH_PRIVATE_KEY"
+          test -n "$HW8_SSH_KNOWN_HOSTS"
+          umask 077
+          ssh_dir=$(mktemp -d "$RUNNER_TEMP/hw8-ssh.XXXXXX")
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          printf '%s\n' "$HW8_SSH_PRIVATE_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$HW8_SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          printf '%s\n%s\n' "$GITHUB_REPOSITORY_OWNER" "$GHCR_READ_TOKEN" |
+            ssh -T -i "$ssh_dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+              -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts" \
+              -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \
+              hw8-deploy@31.76.75.202 "deploy $DIGEST"
+
+      - name: Check HTTPS from the runner
+        run: |
+          for path in health api/v1/restaurants; do
+            curl --fail --silent --show-error --retry 4 --retry-all-errors \
+              --connect-timeout 5 --max-time 10 --output /dev/null \
+              --write-out "$path HTTP %{http_code}\n" "https://31-76-75-202.sslip.io/$path"
+          done
