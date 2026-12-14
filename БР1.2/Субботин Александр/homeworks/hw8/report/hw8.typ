@@ -92,16 +92,16 @@ Job `e2e` поднимает кластер kind прямо на раннере 
 
 При падении job выводит состояние подов, `describe` и логи сервисов.
 
-Первый прогон на GitHub (push рабочей ветки, коммит `d90bb03`) — все проверки зелёные, 5 мин 5 с;
-job'ы публикации образов и обновления тегов на этой ветке ожидаемо пропущены:
+Прогон на GitHub после push в `deploy` (коммит `9f9b202`): все 14 job'ов зелёные за 7 мин 41 с —
+проверки, пробный деплой, публикация пяти образов и коммит новых тегов (раздел 4):
 
-#shot(image("img/hw8-ci-run.png"), [Прогон `k8s-cicd.yml` в GitHub Actions: тесты, манифесты, пробный деплой (3 мин 45 с)])
+#shot(image("img/hw8-ci-run.png"), [Прогон `k8s-cicd.yml` в GitHub Actions: проверки, пробный деплой (3 мин 46 с), образы и теги])
 
 ```
-/health   {"service":"api-gateway","status":"ok","version":"sha-d90bb03"}
+/health   {"service":"api-gateway","status":"ok","version":"sha-9f9b202"}
 newman    requests 28 / failed 0, assertions 32 / failed 0
 k6 smoke  checks 100.00% (132), http_req_failed 0.00%
-          p95: read 3.25ms, write 3.05ms, auth 144.69ms
+          p95: read 2.72ms, write 3.44ms, auth 152.66ms
 ```
 
 ```yaml
@@ -164,9 +164,9 @@ ignoreDifferences:              # число реплик задаёт HPA (ЛР
 
 #shot(image("img/hw8-argocd-tree.png"), [Приложение `rental` в Argo CD: Synced / Healthy, 23 ресурса из git])
 
-Для демонстрации на локальном стенде приложение указывает на рабочую ветку и overlay `local`
-(образы загружены в kind): `REVISION=<ветка> OVERLAY=local ./argocd/install.sh`. Overlay
-`gitops` с образами из GHCR начнёт работать после первого push в `deploy`. Проверены три сценария.
+На локальном стенде приложение следит за веткой `deploy` с overlay `local` (образы загружены
+в kind): `REVISION=deploy OVERLAY=local ./argocd/install.sh`. Overlay `gitops` берёт образы
+из GHCR, которые CI публикует при каждом push в `deploy`. Проверены три сценария.
 
 *Дрейф конфигурации (selfHeal).* Ручная правка в обход git возвращается автоматически:
 
