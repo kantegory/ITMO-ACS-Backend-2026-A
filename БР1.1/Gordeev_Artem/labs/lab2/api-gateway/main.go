@@ -1,6 +1,7 @@
 package main
 
 import (
+	_ "embed"
 	"fmt"
 	"log"
 	"net/http"
@@ -13,6 +14,39 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/joho/godotenv"
 )
+
+//go:embed openapi.yaml
+var openapiSpec []byte
+
+const swaggerUIHTML = `<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UnhappyJob API — Swagger UI</title>
+  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css" />
+</head>
+<body>
+  <div id="swagger-ui"></div>
+  <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+  <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-standalone-preset.js"></script>
+  <script>
+    window.onload = function () {
+      window.ui = SwaggerUIBundle({
+        url: "/openapi.yaml",
+        dom_id: "#swagger-ui",
+        deepLinking: true,
+        presets: [
+          SwaggerUIBundle.presets.apis,
+          SwaggerUIStandalonePreset
+        ],
+        layout: "StandaloneLayout"
+      });
+    };
+  </script>
+</body>
+</html>
+`
 
 type JWTClaims struct {
 	UserID string `json:"user_id"`
@@ -92,9 +126,24 @@ func main() {
 	jobProxy := reverseProxy(jobURL)
 
 	r := gin.Default()
-	r.Use(authMiddleware(jwtSecret))
+
+	r.GET("/health", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{
+			"status":  "ok",
+			"version": "1.0.2",
+		})
+	})
+
+	r.GET("/openapi.yaml", func(c *gin.Context) {
+		c.Data(http.StatusOK, "application/yaml; charset=utf-8", openapiSpec)
+	})
+
+	r.GET("/api-docs", func(c *gin.Context) {
+		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(swaggerUIHTML))
+	})
 
 	v1 := r.Group("/v1")
+	v1.Use(authMiddleware(jwtSecret))
 
 	v1.Any("/auth/*filepath", proxyHandler(authProxy))
 
@@ -111,13 +160,6 @@ func main() {
 	v1.Any("/applications/*filepath", proxyHandler(jobProxy))
 	v1.Any("/industries", proxyHandler(jobProxy))
 	v1.Any("/industries/*filepath", proxyHandler(jobProxy))
-
-	r.GET("/health", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{
-			"status":  "ok",
-			"version": "1.0.2",
-		})
-	})
 
 	log.Printf("API Gateway starting on port %s", port)
 	if err := r.Run(fmt.Sprintf(":%s", port)); err != nil {
