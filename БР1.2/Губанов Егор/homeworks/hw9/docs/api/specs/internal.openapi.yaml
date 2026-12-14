@@ -1,0 +1,416 @@
+openapi: 3.1.0
+info:
+  title: Rent Internal API
+  version: 1.0.0
+  description: HTTP-вызовы между сервисами Rent.
+servers:
+- url: http://127.0.0.1:3001/api/v1
+  description: Локальный Compose
+tags:
+- name: Auth
+- name: Catalog
+- name: Deals
+- name: Messaging
+security:
+- internalKey: []
+paths:
+  /internal/v1/users/{id}:
+    get:
+      tags:
+      - Auth
+      operationId: internalUser
+      summary: Получить краткий профиль
+      servers:
+      - url: http://127.0.0.1:3001/api/v1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID ресурса.
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserBrief'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /internal/v1/properties/{id}:
+    get:
+      tags:
+      - Catalog
+      operationId: internalProperty
+      summary: Получить снимок объявления
+      servers:
+      - url: http://127.0.0.1:3002/api/v1
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID ресурса.
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PropertySnapshot'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /internal/v1/owners/{ownerId}/properties:
+    get:
+      tags:
+      - Catalog
+      operationId: internalOwnerProperties
+      summary: Получить объявления владельца
+      servers:
+      - url: http://127.0.0.1:3002/api/v1
+      parameters:
+      - name: ownerId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID ресурса.
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PropertyShort'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /internal/v1/users/{userId}/deals:
+    get:
+      tags:
+      - Deals
+      operationId: internalDeals
+      summary: Собрать историю сделок
+      servers:
+      - url: http://127.0.0.1:3003/api/v1
+      parameters:
+      - name: userId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID ресурса.
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 200
+        description: Лимит записей.
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Deal'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /internal/v1/owners/{ownerId}/active-deals:
+    get:
+      tags:
+      - Deals
+      operationId: internalOpenDeals
+      summary: Сгруппировать открытые сделки по объектам
+      servers:
+      - url: http://127.0.0.1:3003/api/v1
+      parameters:
+      - name: ownerId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID ресурса.
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  by_property:
+                    type: object
+                    additionalProperties:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/Deal'
+                required:
+                - by_property
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /internal/v1/users/{userId}/messages:
+    get:
+      tags:
+      - Messaging
+      operationId: internalMessages
+      summary: Собрать историю сообщений
+      servers:
+      - url: http://127.0.0.1:3004/api/v1
+      parameters:
+      - name: userId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID ресурса.
+      - name: limit
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 200
+        description: Лимит записей.
+      responses:
+        '200':
+          description: Операция выполнена.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Message'
+                required:
+                - items
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+components:
+  securitySchemes:
+    internalKey:
+      type: apiKey
+      in: header
+      name: X-Internal-Key
+  schemas:
+    Error:
+      type: object
+      properties:
+        code:
+          type: integer
+        message:
+          type: string
+      required:
+      - code
+      - message
+    UserBrief:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        role:
+          type: string
+          enum:
+          - OWNER
+          - TENANT
+          - ADMIN
+        first_name:
+          type: string
+        last_name:
+          type: string
+      required:
+      - id
+      - role
+      - first_name
+      - last_name
+    PropertySnapshot:
+      allOf:
+      - $ref: '#/components/schemas/PropertyShort'
+      - type: object
+        properties:
+          type_is_published:
+            type: boolean
+        required:
+        - type_is_published
+    PropertyShort:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        owner_id:
+          type: string
+          format: uuid
+        type_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        city:
+          type: string
+        address:
+          type: string
+        price:
+          type: number
+        is_published:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - owner_id
+      - type_id
+      - title
+      - city
+      - address
+      - price
+      - is_published
+      - created_at
+      - updated_at
+    Deal:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        property_id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+          - PENDING
+          - ACTIVE
+          - COMPLETED
+        start_date:
+          type: string
+          format: date-time
+        end_date:
+          type: string
+          format: date-time
+        total_price:
+          type: number
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        property:
+          $ref: '#/components/schemas/PropertyShort'
+      required:
+      - id
+      - property_id
+      - tenant_id
+      - status
+      - start_date
+      - end_date
+      - total_price
+      - created_at
+      - updated_at
+    Message:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        sender_id:
+          type: string
+          format: uuid
+        receiver_id:
+          type: string
+          format: uuid
+        property_id:
+          type: string
+          format: uuid
+        content:
+          type: string
+        is_read:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - sender_id
+      - receiver_id
+      - property_id
+      - content
+      - is_read
+      - created_at
+  responses:
+    Unauthorized:
+      description: Нужны действующие учётные данные или токен.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: 401
+            message: Нужно войти
+    NotFound:
+      description: Объект не найден или недоступен.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: 404
+            message: Не нашлось
+    ServerError:
+      description: Приложение не смогло обработать запрос.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: 500
+            message: Сервер упал

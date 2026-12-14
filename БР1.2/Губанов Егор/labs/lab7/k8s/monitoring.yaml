@@ -1,0 +1,732 @@
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: prometheus, namespace: monitoring}
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s
+    
+    scrape_configs:
+      - job_name: prometheus
+        static_configs:
+          - targets: ["prometheus:9090"]
+    
+      - job_name: k3s_node
+        static_configs:
+          - targets: ["node-exporter:9100"]
+    
+      - job_name: services_200
+        metrics_path: /probe
+        params:
+          module: [http_200]
+        static_configs:
+          - targets:
+              - http://gateway.rent.svc.cluster.local:3000/api/v1/property-types/
+              - http://catalog.rent.svc.cluster.local:3002/api/v1/property-types/
+        relabel_configs:
+          - source_labels: [__address__]
+            target_label: __param_target
+          - source_labels: [__param_target]
+            target_label: instance
+          - target_label: __address__
+            replacement: blackbox:9115
+    
+      - job_name: services_401
+        metrics_path: /probe
+        params:
+          module: [http_401]
+        static_configs:
+          - targets:
+              - http://auth.rent.svc.cluster.local:3001/api/v1/me/
+              - http://deals.rent.svc.cluster.local:3003/api/v1/me/renting/
+              - http://messaging.rent.svc.cluster.local:3004/api/v1/messages/
+        relabel_configs:
+          - source_labels: [__address__]
+            target_label: __param_target
+          - source_labels: [__param_target]
+            target_label: instance
+          - target_label: __address__
+            replacement: blackbox:9115
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: blackbox, namespace: monitoring}
+data:
+  blackbox.yml: |
+    modules:
+      http_200:
+        prober: http
+        timeout: 5s
+        http:
+          preferred_ip_protocol: ip4
+          valid_status_codes: [200]
+    
+      http_401:
+        prober: http
+        timeout: 5s
+        http:
+          preferred_ip_protocol: ip4
+          valid_status_codes: [401]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: loki, namespace: monitoring}
+data:
+  loki.yml: |
+    auth_enabled: false
+    server:
+      http_listen_port: 3100
+    common:
+      instance_addr: 127.0.0.1
+      path_prefix: /var/loki
+      storage:
+        filesystem:
+          chunks_directory: /var/loki/chunks
+          rules_directory: /var/loki/rules
+      replication_factor: 1
+      ring:
+        kvstore:
+          store: inmemory
+    schema_config:
+      configs:
+        - from: 2024-01-01
+          store: tsdb
+          object_store: filesystem
+          schema: v13
+          index:
+            prefix: index_
+            period: 24h
+    compactor:
+      working_directory: /var/loki/compactor
+      retention_enabled: true
+      delete_request_store: filesystem
+    limits_config:
+      retention_period: 72h
+    analytics:
+      reporting_enabled: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: alloy, namespace: monitoring}
+data:
+  config.alloy: |
+    discovery.kubernetes "rent" {
+      role = "pod"
+      namespaces {
+        names = ["rent", "monitoring", "kube-system"]
+      }
+    }
+    
+    discovery.relabel "rent" {
+      targets = discovery.kubernetes.rent.targets
+      rule {
+        source_labels = ["__meta_kubernetes_namespace"]
+        target_label = "namespace"
+      }
+      rule {
+        source_labels = ["__meta_kubernetes_pod_name"]
+        target_label = "pod"
+      }
+      rule {
+        source_labels = ["__meta_kubernetes_pod_container_name"]
+        target_label = "container"
+      }
+      rule {
+        source_labels = ["__meta_kubernetes_pod_label_app"]
+        target_label = "service_name"
+      }
+    }
+    
+    loki.source.kubernetes "rent" {
+      targets = discovery.relabel.rent.output
+      forward_to = [loki.write.internal.receiver]
+    }
+    
+    loki.write "internal" {
+      endpoint {
+        url = "http://loki:3100/loki/api/v1/push"
+      }
+    }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: grafana-sources, namespace: monitoring}
+data:
+  sources.yml: |
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        uid: lab7-prometheus
+        type: prometheus
+        access: proxy
+        url: http://prometheus:9090
+        isDefault: true
+      - name: Loki
+        uid: lab7-loki
+        type: loki
+        access: proxy
+        url: http://loki:3100
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: grafana-provider, namespace: monitoring}
+data:
+  provider.yml: |
+    apiVersion: 1
+    providers:
+      - name: lab7
+        type: file
+        allowUiUpdates: true
+        options:
+          path: /etc/grafana/lab7-dashboards
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: grafana-dashboard, namespace: monitoring}
+data:
+  monitoring.json: |-
+    {
+      "annotations": {
+        "list": [
+          {
+            "builtIn": 1,
+            "datasource": {"type":"grafana", "uid":"-- Grafana --"},
+            "enable": true,
+            "hide": true,
+            "iconColor": "rgba(0, 211, 255, 1)",
+            "name": "Annotations & Alerts",
+            "type": "dashboard"
+          }
+        ]
+      },
+      "editable": true,
+      "fiscalYearStartMonth": 0,
+      "graphTooltip": 0,
+      "links": [],
+      "panels": [
+        {
+          "datasource": {"default":false,"type":"loki", "uid":"lab7-loki"},
+          "gridPos": {"h":8,"w":12,"x":0,"y":0},
+          "id": 6,
+          "options": {
+            "dedupStrategy": "none",
+            "enableLogDetails": true,
+            "prettifyLogMessage": false,
+            "showCommonLabels": false,
+            "showLabels": false,
+            "showTime": false,
+            "sortOrder": "Descending",
+            "wrapLogMessage": false
+          },
+          "targets": [
+            {
+              "datasource": {"type":"loki", "uid":"lab7-loki"},
+              "editorMode": "code",
+              "expr": "{namespace=~\"rent|monitoring|kube-system\"}",
+              "queryType": "range",
+              "refId": "A"
+            }
+          ],
+          "title": "Логи контейнеров",
+          "type": "logs"
+        },
+        {
+          "datasource": {"default":true,"type":"prometheus", "uid":"lab7-prometheus"},
+          "fieldConfig": {
+            "defaults": {
+              "color": {"mode":"thresholds"},
+              "mappings": [{"options":{"0":{"index":1,"text":"Недоступен"},"1":{"index":0,"text":"Доступен"}},"type":"value"}],
+              "thresholds": {"mode":"absolute", "steps":[{"color":"green", "value":null},{"color":"red", "value":80}]}
+            },
+            "overrides": []
+          },
+          "gridPos": {"h":8,"w":12,"x":0,"y":8},
+          "id": 5,
+          "options": {
+            "colorMode": "value",
+            "graphMode": "area",
+            "justifyMode": "auto",
+            "orientation": "auto",
+            "percentChangeColorMode": "standard",
+            "reduceOptions": {"calcs":["lastNotNull"],"fields":"", "values":false},
+            "showPercentChange": false,
+            "textMode": "auto",
+            "wideLayout": true
+          },
+          "pluginVersion": "11.2.2",
+          "targets": [
+            {
+              "datasource": {"type":"prometheus", "uid":"lab7-prometheus"},
+              "editorMode": "code",
+              "exemplar": false,
+              "expr": "label_replace(probe_success, \"service\", \"$1\", \"instance\", \"http://([^:]+):.*\")",
+              "instant": true,
+              "legendFormat": "{{service}}",
+              "range": false,
+              "refId": "A"
+            }
+          ],
+          "title": "Доступность микросервисов",
+          "type": "stat"
+        },
+        {
+          "datasource": {"default":true,"type":"prometheus", "uid":"lab7-prometheus"},
+          "fieldConfig": {
+            "defaults": {
+              "color": {"mode":"palette-classic"},
+              "custom": {
+                "axisBorderShow": false,
+                "axisCenteredZero": false,
+                "axisColorMode": "text",
+                "axisLabel": "",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "barWidthFactor": 0.6,
+                "drawStyle": "line",
+                "fillOpacity": 0,
+                "gradientMode": "none",
+                "hideFrom": {"legend":false,"tooltip":false,"viz":false},
+                "insertNulls": false,
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "pointSize": 5,
+                "scaleDistribution": {"type":"linear"},
+                "showPoints": "auto",
+                "spanNulls": false,
+                "stacking": {"group":"A", "mode":"none"},
+                "thresholdsStyle": {"mode":"off"}
+              },
+              "mappings": [],
+              "thresholds": {"mode":"absolute", "steps":[{"color":"green", "value":null},{"color":"red", "value":80}]},
+              "unit": "Bps"
+            },
+            "overrides": []
+          },
+          "gridPos": {"h":8,"w":12,"x":0,"y":16},
+          "id": 4,
+          "options": {"legend":{"calcs":[],"displayMode":"list", "placement":"bottom", "showLegend":true},"tooltip":{"mode":"single", "sort":"none"}},
+          "targets": [
+            {
+              "datasource": {"type":"prometheus", "uid":"lab7-prometheus"},
+              "editorMode": "code",
+              "expr": "sum(rate(node_network_receive_bytes_total{device=~\"en.*|eth.*\"}[5m]))",
+              "instant": false,
+              "legendFormat": "__auto",
+              "range": true,
+              "refId": "A"
+            },
+            {
+              "datasource": {"type":"prometheus", "uid":"lab7-prometheus"},
+              "editorMode": "code",
+              "expr": "sum(rate(node_network_transmit_bytes_total{device=~\"en.*|eth.*\"}[5m]))",
+              "hide": false,
+              "instant": false,
+              "legendFormat": "__auto",
+              "range": true,
+              "refId": "B"
+            }
+          ],
+          "title": "Сетевой трафик",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {"default":true,"type":"prometheus", "uid":"lab7-prometheus"},
+          "fieldConfig": {
+            "defaults": {
+              "color": {"mode":"palette-classic"},
+              "custom": {
+                "axisBorderShow": false,
+                "axisCenteredZero": false,
+                "axisColorMode": "text",
+                "axisLabel": "",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "barWidthFactor": 0.6,
+                "drawStyle": "line",
+                "fillOpacity": 0,
+                "gradientMode": "none",
+                "hideFrom": {"legend":false,"tooltip":false,"viz":false},
+                "insertNulls": false,
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "pointSize": 5,
+                "scaleDistribution": {"type":"linear"},
+                "showPoints": "auto",
+                "spanNulls": false,
+                "stacking": {"group":"A", "mode":"none"},
+                "thresholdsStyle": {"mode":"off"}
+              },
+              "mappings": [],
+              "thresholds": {"mode":"absolute", "steps":[{"color":"green"},{"color":"red", "value":80}]},
+              "unit": "percent"
+            },
+            "overrides": []
+          },
+          "gridPos": {"h":8,"w":12,"x":0,"y":24},
+          "id": 3,
+          "options": {"legend":{"calcs":[],"displayMode":"list", "placement":"bottom", "showLegend":true},"tooltip":{"mode":"single", "sort":"none"}},
+          "targets": [
+            {
+              "datasource": {"type":"prometheus", "uid":"lab7-prometheus"},
+              "editorMode": "code",
+              "expr": "100 * (1 - node_filesystem_avail_bytes{mountpoint=\"/\"} / node_filesystem_size_bytes{mountpoint=\"/\"})",
+              "instant": false,
+              "legendFormat": "__auto",
+              "range": true,
+              "refId": "A"
+            }
+          ],
+          "title": "Использование диска",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {"default":true,"type":"prometheus", "uid":"lab7-prometheus"},
+          "fieldConfig": {
+            "defaults": {
+              "color": {"mode":"palette-classic"},
+              "custom": {
+                "axisBorderShow": false,
+                "axisCenteredZero": false,
+                "axisColorMode": "text",
+                "axisLabel": "",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "barWidthFactor": 0.6,
+                "drawStyle": "line",
+                "fillOpacity": 0,
+                "gradientMode": "none",
+                "hideFrom": {"legend":false,"tooltip":false,"viz":false},
+                "insertNulls": false,
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "pointSize": 5,
+                "scaleDistribution": {"type":"linear"},
+                "showPoints": "auto",
+                "spanNulls": false,
+                "stacking": {"group":"A", "mode":"none"},
+                "thresholdsStyle": {"mode":"off"}
+              },
+              "mappings": [],
+              "thresholds": {"mode":"absolute", "steps":[{"color":"green"},{"color":"red", "value":80}]},
+              "unit": "percent"
+            },
+            "overrides": []
+          },
+          "gridPos": {"h":8,"w":12,"x":0,"y":32},
+          "id": 2,
+          "options": {"legend":{"calcs":[],"displayMode":"list", "placement":"bottom", "showLegend":true},"tooltip":{"mode":"single", "sort":"none"}},
+          "targets": [
+            {
+              "datasource": {"type":"prometheus", "uid":"lab7-prometheus"},
+              "editorMode": "code",
+              "expr": "100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)",
+              "instant": false,
+              "legendFormat": "__auto",
+              "range": true,
+              "refId": "A"
+            }
+          ],
+          "title": "Использование RAM",
+          "type": "timeseries"
+        },
+        {
+          "datasource": {"default":true,"type":"prometheus", "uid":"lab7-prometheus"},
+          "fieldConfig": {
+            "defaults": {
+              "color": {"mode":"palette-classic"},
+              "custom": {
+                "axisBorderShow": false,
+                "axisCenteredZero": false,
+                "axisColorMode": "text",
+                "axisLabel": "",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "barWidthFactor": 0.6,
+                "drawStyle": "line",
+                "fillOpacity": 0,
+                "gradientMode": "none",
+                "hideFrom": {"legend":false,"tooltip":false,"viz":false},
+                "insertNulls": false,
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "pointSize": 5,
+                "scaleDistribution": {"type":"linear"},
+                "showPoints": "auto",
+                "spanNulls": false,
+                "stacking": {"group":"A", "mode":"none"},
+                "thresholdsStyle": {"mode":"off"}
+              },
+              "mappings": [],
+              "thresholds": {"mode":"absolute", "steps":[{"color":"green"},{"color":"red", "value":80}]},
+              "unit": "percent"
+            },
+            "overrides": []
+          },
+          "gridPos": {"h":8,"w":12,"x":0,"y":40},
+          "id": 1,
+          "options": {"legend":{"calcs":[],"displayMode":"list", "placement":"bottom", "showLegend":true},"tooltip":{"mode":"single", "sort":"none"}},
+          "targets": [
+            {
+              "datasource": {"type":"prometheus", "uid":"lab7-prometheus"},
+              "editorMode": "code",
+              "expr": "100 * (1 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[5m])))",
+              "instant": false,
+              "legendFormat": "__auto",
+              "range": true,
+              "refId": "A"
+            }
+          ],
+          "title": "Загрузка CPU",
+          "type": "timeseries"
+        }
+      ],
+      "schemaVersion": 39,
+      "tags": [],
+      "templating": {"list":[]},
+      "time": {"from":"now-15m", "to":"now"},
+      "timepicker": {},
+      "timezone": "browser",
+      "title": "ЛР7 · Мониторинг микросервисов",
+      "uid": "bg3icwisg5m9sc",
+      "version": 4,
+      "weekStart": ""
+    }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: prometheus, namespace: monitoring}
+spec: {accessModes: [ReadWriteOnce], storageClassName: local-path, resources: {requests: {storage: 5Gi}}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: loki, namespace: monitoring}
+spec: {accessModes: [ReadWriteOnce], storageClassName: local-path, resources: {requests: {storage: 5Gi}}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: grafana, namespace: monitoring}
+spec: {accessModes: [ReadWriteOnce], storageClassName: local-path, resources: {requests: {storage: 2Gi}}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: prometheus, namespace: monitoring}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: prometheus}}
+  template:
+    metadata: {labels: {app: prometheus}}
+    spec:
+      containers:
+        - name: prometheus
+          image: "prom/prometheus:v2.54.1"
+          ports: [{name: http, containerPort: 9090}]
+          resources: {requests: {cpu: 60m, memory: 100Mi}, limits: {cpu: 1200m, memory: 1Gi}}
+          readinessProbe: {tcpSocket: {port: 9090}, periodSeconds: 5}
+          args:
+            - "--config.file=/config/prometheus.yml"
+            - "--storage.tsdb.path=/prometheus"
+            - "--storage.tsdb.retention.time=3d"
+            - "--storage.tsdb.retention.size=3GB"
+          volumeMounts:
+            - {name: config, mountPath: "/config", readOnly: true}
+            - {name: data, mountPath: "/prometheus", readOnly: false}
+      volumes:
+        - {name: config, configMap: {name: prometheus}}
+        - {name: data, persistentVolumeClaim: {claimName: prometheus}}
+      securityContext: {fsGroup: 65534}
+  strategy: {type: Recreate}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: prometheus, namespace: monitoring}
+spec: {selector: {app: prometheus}, ports: [{name: tcp, port: 9090, targetPort: 9090}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: blackbox, namespace: monitoring}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: blackbox}}
+  template:
+    metadata: {labels: {app: blackbox}}
+    spec:
+      containers:
+        - name: blackbox
+          image: "prom/blackbox-exporter:v0.25.0"
+          ports: [{name: http, containerPort: 9115}]
+          resources: {requests: {cpu: 60m, memory: 100Mi}, limits: {cpu: 1200m, memory: 1Gi}}
+          readinessProbe: {tcpSocket: {port: 9115}, periodSeconds: 5}
+          args: ["--config.file=/config/blackbox.yml"]
+          volumeMounts: [{name: config, mountPath: "/config", readOnly: true}]
+      volumes: [{name: config, configMap: {name: blackbox}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: blackbox, namespace: monitoring}
+spec: {selector: {app: blackbox}, ports: [{name: tcp, port: 9115, targetPort: 9115}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: loki, namespace: monitoring}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: loki}}
+  template:
+    metadata: {labels: {app: loki}}
+    spec:
+      containers:
+        - name: loki
+          image: "grafana/loki:3.7.0"
+          ports: [{name: http, containerPort: 3100}]
+          resources: {requests: {cpu: 60m, memory: 220Mi}, limits: {cpu: 1200m, memory: 1Gi}}
+          readinessProbe: {httpGet: {path: "/ready", port: 3100}, periodSeconds: 5}
+          args: ["-config.file=/config/loki.yml"]
+          volumeMounts:
+            - {name: config, mountPath: "/config", readOnly: true}
+            - {name: data, mountPath: "/var/loki", readOnly: false}
+      volumes: [{name: config, configMap: {name: loki}}, {name: data, persistentVolumeClaim: {claimName: loki}}]
+      securityContext: {fsGroup: 10001}
+  strategy: {type: Recreate}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: loki, namespace: monitoring}
+spec: {selector: {app: loki}, ports: [{name: tcp, port: 3100, targetPort: 3100}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: grafana, namespace: monitoring}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: grafana}}
+  template:
+    metadata: {labels: {app: grafana}}
+    spec:
+      containers:
+        - name: grafana
+          image: "grafana/grafana:12.4.16"
+          ports: [{name: http, containerPort: 3000}]
+          resources: {requests: {cpu: 60m, memory: 220Mi}, limits: {cpu: 1200m, memory: 1Gi}}
+          readinessProbe: {httpGet: {path: "/api/health", port: 3000}, periodSeconds: 5}
+          volumeMounts:
+            - {name: data, mountPath: "/var/lib/grafana", readOnly: false}
+            - {name: grafana-sources, mountPath: "/etc/grafana/provisioning/datasources", readOnly: true}
+            - {name: grafana-provider, mountPath: "/etc/grafana/provisioning/dashboards", readOnly: true}
+            - {name: grafana-dashboard, mountPath: "/etc/grafana/lab7-dashboards", readOnly: true}
+          env:
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom: {secretKeyRef: {name: grafana-admin, key: password}}
+            - {name: GF_USERS_ALLOW_SIGN_UP, value: "false"}
+            - {name: GF_AUTH_ANONYMOUS_ENABLED, value: "false"}
+      volumes:
+        - {name: data, persistentVolumeClaim: {claimName: grafana}}
+        - {name: grafana-sources, configMap: {name: grafana-sources}}
+        - {name: grafana-provider, configMap: {name: grafana-provider}}
+        - {name: grafana-dashboard, configMap: {name: grafana-dashboard}}
+      securityContext: {fsGroup: 472}
+  strategy: {type: Recreate}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: grafana, namespace: monitoring}
+spec: {selector: {app: grafana}, ports: [{name: tcp, port: 3000, targetPort: 3000}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: alloy, namespace: monitoring}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: alloy}}
+  template:
+    metadata: {labels: {app: alloy}}
+    spec:
+      containers:
+        - name: alloy
+          image: "grafana/alloy:v1.22.0"
+          ports: [{name: http, containerPort: 12345}]
+          resources: {requests: {cpu: 60m, memory: 100Mi}, limits: {cpu: 1200m, memory: 1Gi}}
+          readinessProbe: {tcpSocket: {port: 12345}, periodSeconds: 5}
+          args:
+            - run
+            - "--server.http.listen-addr=0.0.0.0:12345"
+            - "--storage.path=/tmp/alloy"
+            - "/config/config.alloy"
+          volumeMounts: [{name: config, mountPath: "/config", readOnly: true}]
+      volumes: [{name: config, configMap: {name: alloy}}]
+      serviceAccountName: alloy
+---
+apiVersion: v1
+kind: Service
+metadata: {name: alloy, namespace: monitoring}
+spec: {selector: {app: alloy}, ports: [{name: tcp, port: 12345, targetPort: 12345}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: node-exporter, namespace: monitoring}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: node-exporter}}
+  template:
+    metadata: {labels: {app: node-exporter}}
+    spec:
+      containers:
+        - name: node-exporter
+          image: "prom/node-exporter:v1.8.2"
+          ports: [{name: http, containerPort: 9100}]
+          resources: {requests: {cpu: 60m, memory: 48Mi}, limits: {cpu: 1200m, memory: 180Mi}}
+          readinessProbe: {tcpSocket: {port: 9100}, periodSeconds: 5}
+          args: ["--path.rootfs=/host"]
+          volumeMounts: [{name: host, mountPath: "/host", readOnly: true, mountPropagation: HostToContainer}]
+      hostNetwork: true
+      hostPID: true
+      dnsPolicy: ClusterFirstWithHostNet
+      volumes: [{name: host, hostPath: {path: "/", type: Directory}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: node-exporter, namespace: monitoring}
+spec: {selector: {app: node-exporter}, ports: [{name: tcp, port: 9100, targetPort: 9100}]}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: alloy, namespace: monitoring}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: alloy-logs, namespace: rent}
+rules:
+  - {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
+  - {apiGroups: [""], resources: [pods/log], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: alloy-logs, namespace: rent}
+subjects: [{kind: ServiceAccount, namespace: monitoring, name: alloy}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: alloy-logs}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: alloy-logs, namespace: monitoring}
+rules:
+  - {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
+  - {apiGroups: [""], resources: [pods/log], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: alloy-logs, namespace: monitoring}
+subjects: [{kind: ServiceAccount, namespace: monitoring, name: alloy}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: alloy-logs}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: alloy-logs, namespace: kube-system}
+rules:
+  - {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
+  - {apiGroups: [""], resources: [pods/log], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: alloy-logs, namespace: kube-system}
+subjects: [{kind: ServiceAccount, namespace: monitoring, name: alloy}]
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: alloy-logs}

@@ -1,0 +1,87 @@
+name: ДЗ9 — документация Rent
+
+on:
+  push:
+    branches: [lab7]
+    paths:
+      - 'БР1.2/Губанов Егор/homeworks/hw9/**'
+      - 'БР1.2/Губанов Егор/labs/lab2/services/gateway/openapi.yaml'
+      - 'БР1.2/Губанов Егор/labs/lab2/services/gateway/src/swagger.ts'
+      - '.github/workflows/docs-rent.yml'
+  pull_request:
+    paths:
+      - 'БР1.2/Губанов Егор/homeworks/hw9/**'
+      - 'БР1.2/Губанов Егор/labs/lab2/services/gateway/openapi.yaml'
+      - '.github/workflows/docs-rent.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rent-docs-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HW9: БР1.2/Губанов Егор/homeworks/hw9
+
+jobs:
+  build:
+    name: Проверить OpenAPI и собрать MkDocs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: БР1.2/Губанов Егор/homeworks/hw9/requirements-docs.txt
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+
+      - name: Проверить OpenAPI
+        working-directory: БР1.2/Губанов Егор/homeworks/hw9
+        run: |
+          npx --yes @redocly/cli@2.87.0 lint \
+            ../../labs/lab2/services/gateway/openapi.yaml \
+            docs/api/specs/internal.openapi.yaml
+
+      - name: Проверить экспортированные JSON Postman
+        run: |
+          python -m json.tool "$HW9/docs/postman/rent.postman_collection.json" > /dev/null
+          python -m json.tool "$HW9/docs/postman/rent-local.postman_environment.json" > /dev/null
+          python -m json.tool "$HW9/docs/postman/rent-cloud.postman_environment.json" > /dev/null
+
+      - name: Собрать портал
+        run: |
+          python -m pip install -r "$HW9/requirements-docs.txt"
+          python -m mkdocs build --strict -f "$HW9/mkdocs.yml"
+
+      - name: Загрузить собранный сайт
+        if: github.event_name == 'push' && github.ref == 'refs/heads/lab7' && github.repository == 'egorr-gubanov/ITMO-ACS-Backend-2026-A'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: БР1.2/Губанов Егор/homeworks/hw9/site
+
+  deploy:
+    name: Опубликовать на GitHub Pages
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/lab7' && github.repository == 'egorr-gubanov/ITMO-ACS-Backend-2026-A'
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4
