@@ -1,0 +1,529 @@
+openapi: 3.0.3
+info:
+  title: UnhappyJob Internal API
+  version: 1.0.2
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+  description: >
+    Внутренние HTTP-эндпоинты (`/internal/*`) для синхронного межсервисного
+    взаимодействия внутри кластера платформы UnhappyJob (`auth-service`,
+    `profile-service`, `resume-service`).
+servers:
+  - url: http://auth-service:8081
+    description: Auth Service (internal)
+  - url: http://profile-service:8082
+    description: Profile Service (internal)
+  - url: http://resume-service:8083
+    description: Resume Service (internal)
+
+security: []
+
+tags:
+  - name: Auth Internal
+    description: Внутреннее API сервиса аутентификации (auth-service)
+  - name: Profile Internal
+    description: Внутреннее API сервиса профилей и компаний (profile-service)
+  - name: Resume Internal
+    description: Внутреннее API сервиса резюме (resume-service)
+
+paths:
+  # ================= AUTH SERVICE =================
+  /internal/users/{id}:
+    get:
+      tags: [Auth Internal]
+      summary: Получить данные пользователя по ID
+      operationId: getInternalUserById
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID пользователя
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Данные пользователя
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternalUserResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /internal/users/batch:
+    post:
+      tags: [Auth Internal]
+      summary: Пакетное получение пользователей по списку ID
+      operationId: getInternalUsersBatch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InternalUsersBatchRequest'
+      responses:
+        '200':
+          description: Список найденных пользователей
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternalUsersBatchResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ================= PROFILE SERVICE =================
+  /internal/companies/{company_id}:
+    get:
+      tags: [Profile Internal]
+      summary: Получить данные компании по ID
+      operationId: getInternalCompanyById
+      parameters:
+        - name: company_id
+          in: path
+          required: true
+          description: UUID компании
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Данные компании
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternalCompanyResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /internal/employers/{user_id}:
+    get:
+      tags: [Profile Internal]
+      summary: Получить профиль работодателя по user_id
+      operationId: getInternalEmployerByUserId
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          description: UUID пользователя-работодателя
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Профиль работодателя
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternalEmployerResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /internal/job-seekers/{user_id}:
+    get:
+      tags: [Profile Internal]
+      summary: Получить профиль соискателя по user_id
+      operationId: getInternalJobSeekerByUserId
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          description: UUID пользователя-соискателя
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Профиль соискателя
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternalJobSeekerResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ================= RESUME SERVICE =================
+  /internal/resumes/{resume_id}:
+    get:
+      tags: [Resume Internal]
+      summary: Получить полные данные резюме по ID
+      operationId: getInternalResumeById
+      parameters:
+        - name: resume_id
+          in: path
+          required: true
+          description: UUID резюме
+          schema:
+            type: string
+            format: uuid
+        - name: X-User-ID
+          in: header
+          required: false
+          description: Опциональный UUID пользователя (резерв для проверки доступа)
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Полная модель резюме
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternalResume'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /internal/resumes/by-owner/{user_id}:
+    get:
+      tags: [Resume Internal]
+      summary: Проверить принадлежность резюме пользователю
+      operationId: checkInternalResumeOwner
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          description: UUID соискателя
+          schema:
+            type: string
+            format: uuid
+        - name: resume_id
+          in: query
+          required: true
+          description: UUID проверяемого резюме
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Резюме принадлежит указанному пользователю
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResumeOwnerCheckResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: Резюме не найдено или не принадлежит пользователю
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResumeOwnerNotFoundResponse'
+
+components:
+  schemas:
+    UserRole:
+      type: string
+      enum: [job_seeker, employer, admin]
+      example: job_seeker
+
+    InternalUserResponse:
+      type: object
+      required: [id, email, role, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 3f7b1a8c-9d2e-41b5-8c3a-65478f9a01b2
+        email:
+          type: string
+          format: email
+          example: ivan.petrov@example.com
+        role:
+          $ref: '#/components/schemas/UserRole'
+        created_at:
+          type: string
+          format: date-time
+          example: '2026-04-01T10:00:00Z'
+
+    InternalUsersBatchRequest:
+      type: object
+      required: [user_ids]
+      properties:
+        user_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          example:
+            - 3f7b1a8c-9d2e-41b5-8c3a-65478f9a01b2
+            - 7e8f9a0b-1c2d-4e3f-9a0b-112233445566
+
+    InternalBatchUserItem:
+      type: object
+      required: [id, email, role]
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 3f7b1a8c-9d2e-41b5-8c3a-65478f9a01b2
+        email:
+          type: string
+          format: email
+          example: ivan.petrov@example.com
+        role:
+          $ref: '#/components/schemas/UserRole'
+
+    InternalUsersBatchResponse:
+      type: object
+      required: [users]
+      properties:
+        users:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/InternalBatchUserItem'
+
+    InternalCompanyResponse:
+      type: object
+      required: [id, name, description, website, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 1a2b3c4d-5e6f-4789-a012-3456789abcde
+        name:
+          type: string
+          example: ООО «Облачные Технологии»
+        description:
+          type: string
+          example: Разработка распределенных высоконагруженных систем на Go
+        website:
+          type: string
+          example: https://cloudtech.example.ru
+        created_at:
+          type: string
+          format: date-time
+          example: '2026-04-01T10:15:30Z'
+
+    InternalEmployerResponse:
+      type: object
+      required: [user_id, company_id, first_name, last_name, position]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+          example: 7e8f9a0b-1c2d-4e3f-9a0b-112233445566
+        company_id:
+          type: string
+          format: uuid
+          nullable: true
+          example: 1a2b3c4d-5e6f-4789-a012-3456789abcde
+        first_name:
+          type: string
+          example: Анна
+        last_name:
+          type: string
+          example: Смирнова
+        position:
+          type: string
+          example: Tech Lead
+
+    InternalJobSeekerResponse:
+      type: object
+      required: [user_id, first_name, last_name, phone]
+      properties:
+        user_id:
+          type: string
+          format: uuid
+          example: 3f7b1a8c-9d2e-41b5-8c3a-65478f9a01b2
+        first_name:
+          type: string
+          example: Иван
+        last_name:
+          type: string
+          example: Петров
+        phone:
+          type: string
+          example: '+79991234567'
+
+    InternalSkill:
+      type: object
+      required: [ID, ResumeID, Name]
+      properties:
+        ID:
+          type: string
+          format: uuid
+          example: 4a1b2c3d-1111-4222-8333-444455556666
+        ResumeID:
+          type: string
+          format: uuid
+          example: 8d2f4e90-7c1b-4d4e-9b7a-1234567890ab
+        Name:
+          type: string
+          example: Go
+
+    InternalEducation:
+      type: object
+      required: [ID, ResumeID, Institution, Degree, StartDate]
+      properties:
+        ID:
+          type: string
+          format: uuid
+          example: 5b2c3d4e-1111-4222-8333-444455556666
+        ResumeID:
+          type: string
+          format: uuid
+          example: 8d2f4e90-7c1b-4d4e-9b7a-1234567890ab
+        Institution:
+          type: string
+          example: Университет ИТМО
+        Degree:
+          type: string
+          example: Бакалавр, Прикладная информатика
+        StartDate:
+          type: string
+          format: date-time
+          example: '2022-09-01T00:00:00Z'
+        EndDate:
+          type: string
+          format: date-time
+          nullable: true
+          example: '2026-06-30T00:00:00Z'
+
+    InternalExperience:
+      type: object
+      required: [ID, ResumeID, CompanyName, Position, StartDate]
+      properties:
+        ID:
+          type: string
+          format: uuid
+          example: 6c3d4e5f-1111-4222-8333-444455556666
+        ResumeID:
+          type: string
+          format: uuid
+          example: 8d2f4e90-7c1b-4d4e-9b7a-1234567890ab
+        CompanyName:
+          type: string
+          example: VK Tech
+        Position:
+          type: string
+          example: Backend Go Developer
+        Description:
+          type: string
+          example: Разработка микросервисов на Go, PostgreSQL и Kafka
+        StartDate:
+          type: string
+          format: date-time
+          example: '2024-06-01T00:00:00Z'
+        EndDate:
+          type: string
+          format: date-time
+          nullable: true
+          example: null
+
+    InternalResume:
+      type: object
+      description: Модель резюме, возвращаемая resume-service (PascalCase)
+      required: [ID, JobSeekerID, Title, IsActive, CreatedAt, UpdatedAt]
+      properties:
+        ID:
+          type: string
+          format: uuid
+          example: 8d2f4e90-7c1b-4d4e-9b7a-1234567890ab
+        JobSeekerID:
+          type: string
+          format: uuid
+          example: 3f7b1a8c-9d2e-41b5-8c3a-65478f9a01b2
+        Title:
+          type: string
+          example: Senior Go Backend Engineer
+        Summary:
+          type: string
+          example: Опыт проектирования микросервисных систем на Go, Kafka и Kubernetes
+        SalaryExpectation:
+          type: number
+          format: double
+          example: 250000
+        IsActive:
+          type: boolean
+          example: true
+        CreatedAt:
+          type: string
+          format: date-time
+          example: '2026-04-01T11:00:00Z'
+        UpdatedAt:
+          type: string
+          format: date-time
+          example: '2026-04-01T11:00:00Z'
+        Skills:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/InternalSkill'
+        Educations:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/InternalEducation'
+        Experiences:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/InternalExperience'
+
+    ResumeOwnerCheckResponse:
+      type: object
+      required: [valid, resume_id]
+      properties:
+        valid:
+          type: boolean
+          example: true
+        resume_id:
+          type: string
+          format: uuid
+          example: 8d2f4e90-7c1b-4d4e-9b7a-1234567890ab
+
+    ResumeOwnerNotFoundResponse:
+      type: object
+      required: [valid, error, message]
+      properties:
+        valid:
+          type: boolean
+          example: false
+        error:
+          type: string
+          example: not_found
+        message:
+          type: string
+          example: Резюме не найдено или не принадлежит пользователю
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          example: не_найдено
+        message:
+          type: string
+          example: Ресурс не найден
+
+  responses:
+    BadRequest:
+      description: Неверный формат запроса
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: Неверный запрос
+    NotFound:
+      description: Внутренняя сущность не найдена
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: не_найдено
+            message: Пользователь не найден
+    InternalError:
+      description: Внутренняя ошибка сервиса
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: Не удалось получить пользователей
