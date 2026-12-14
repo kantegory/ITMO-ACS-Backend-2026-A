@@ -1,0 +1,68 @@
+name: Deploy ITMO Kubernetes backend
+
+on:
+  push:
+    branches: [hw8-cloud-cicd]
+    paths:
+      - .github/workflows/hw8.yml
+      - 'БР1.1/Крамарь Кирилл/homeworks/hw8/app/**'
+      - 'БР1.1/Крамарь Кирилл/homeworks/hw8/pipeline.sh'
+      - 'БР1.1/Крамарь Кирилл/homeworks/hw8/release.sh'
+      - 'БР1.1/Крамарь Кирилл/homeworks/hw8/check_public.py'
+      - 'БР1.1/Крамарь Кирилл/homeworks/hw8/public-cert.pem'
+      - 'БР1.1/Крамарь Кирилл/homeworks/hw8/deploy/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: itmo-hw8-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'anotherash/study-backend'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the pushed commit
+        uses: actions/checkout@v4
+
+      - name: Build and verify four amd64 images
+        env:
+          HW8_CI_ONLY: '1'
+        run: |
+          set -euo pipefail
+          bash 'БР1.1/Крамарь Кирилл/homeworks/hw8/pipeline.sh' "$GITHUB_SHA"
+
+      - name: Deliver images and update Kubernetes
+        env:
+          DEPLOY_KEY: ${{ secrets.HW6_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$DEPLOY_KEY"
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$ssh_dir/key"
+          unset DEPLOY_KEY
+          printf '%s\n' '90.156.214.237 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID1qOc3iOTitisnQz9AihIbDFN2J8NBEqaXKwYpccjob' > "$ssh_dir/hosts"
+          dir='БР1.1/Крамарь Кирилл/homeworks/hw8'
+          docker save --platform linux/amd64 \
+            "itmo/auth-service:$GITHUB_SHA" \
+            "itmo/recipe-service:$GITHUB_SHA" \
+            "itmo/interaction-service:$GITHUB_SHA" \
+            "itmo/api-gateway:$GITHUB_SHA" | gzip -1 |
+            ssh -T -i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes \
+              -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/hosts" \
+              -o ConnectTimeout=20 ubuntu@90.156.214.237 "hw8:$GITHUB_SHA"
+
+      - name: Verify the public revision and API
+        run: |
+          set -euo pipefail
+          dir='БР1.1/Крамарь Кирилл/homeworks/hw8'
+          curl --cacert "$dir/public-cert.pem" --noproxy '*' -fsS \
+            --max-time 20 https://90.156.214.237/health |
+            python3 -c 'import json,os,sys; p=json.load(sys.stdin); sys.exit(p.get("status") != "ok" or p.get("revision") != os.environ["GITHUB_SHA"])'
+          CURL_CA_BUNDLE="$dir/public-cert.pem" \
+            python3 "$dir/check_public.py" https://90.156.214.237

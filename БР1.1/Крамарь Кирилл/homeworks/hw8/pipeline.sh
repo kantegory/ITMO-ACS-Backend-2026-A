@@ -2,7 +2,6 @@
 set -euo pipefail
 rev="${1:?Передайте SHA коммита}"
 [[ "$rev" =~ ^[0-9a-f]{40}$ ]]
-: "${HW8_SSH:?Укажите путь к исполняемому SSH-обработчику}"
 root="$(git rev-parse --show-toplevel)"
 dir='БР1.1/Крамарь Кирилл/homeworks/hw8'
 stage="$(mktemp -d)"
@@ -33,6 +32,10 @@ docker run --rm --platform linux/amd64 -e APP_HOST=127.0.0.1 -e "DEPLOY_REVISION
     } finally { child.kill(); }
   })().catch(error => { console.error(error); process.exitCode = 1; });'
 echo "CI passed: four amd64 images, revision $rev"
+if [[ ${HW8_CI_ONLY:-0} == 1 ]]; then
+  exit 0
+fi
+: "${HW8_SSH:?Укажите путь к исполняемому SSH-обработчику}"
 # Each invocation stages its own files. Upload completion precedes deployment.
 remote_dir="$("$HW8_SSH" 'umask 077; mkdir -p ~/itmo-hw8; mktemp -d ~/itmo-hw8/run.XXXXXXXX')"
 [[ "$remote_dir" =~ ^/home/ubuntu/itmo-hw8/run\.[a-zA-Z0-9]+$ ]]
