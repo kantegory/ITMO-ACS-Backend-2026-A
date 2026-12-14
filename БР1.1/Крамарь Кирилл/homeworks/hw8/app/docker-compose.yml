@@ -1,0 +1,231 @@
+services:
+  api-gateway:
+    build:
+      context: .
+      dockerfile: docker/api-gateway.Dockerfile
+    restart: unless-stopped
+    environment:
+      APP_HOST: 0.0.0.0
+      APP_PROTOCOL: http
+      APP_API_PREFIX: /api/v1
+      GATEWAY_PORT: 8000
+      DEPLOY_REVISION: "${DEPLOY_REVISION:?required}"
+      AUTH_SERVICE_URL: http://auth-service:8001
+      RECIPE_SERVICE_URL: http://recipe-service:8002
+      INTERACTION_SERVICE_URL: http://interaction-service:8003
+      JWT_SECRET_KEY: "${JWT_SECRET_KEY:?required}"
+      JWT_TOKEN_TYPE: Bearer
+      JWT_ACCESS_TOKEN_LIFETIME: 86400
+      SERVICE_JWT_SECRET: "${SERVICE_JWT_SECRET:?required}"
+      SERVICE_TOKEN_LIFETIME: 300
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      recipe-service:
+        condition: service_healthy
+      interaction-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:8000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - recipe-platform
+
+  auth-service:
+    build:
+      context: .
+      dockerfile: docker/auth-service.Dockerfile
+    restart: unless-stopped
+    environment:
+      APP_HOST: 0.0.0.0
+      APP_PROTOCOL: http
+      APP_API_PREFIX: /api/v1
+      AUTH_SERVICE_PORT: 8001
+      JWT_SECRET_KEY: "${JWT_SECRET_KEY:?required}"
+      JWT_TOKEN_TYPE: Bearer
+      JWT_ACCESS_TOKEN_LIFETIME: 86400
+      SERVICE_JWT_SECRET: "${SERVICE_JWT_SECRET:?required}"
+      SERVICE_TOKEN_LIFETIME: 300
+      AUTH_DB_HOST: auth-db
+      AUTH_DB_PORT: 5432
+      AUTH_DB_NAME: auth_db
+      AUTH_DB_USER: auth_db
+      AUTH_DB_PASSWORD: "${AUTH_DB_PASSWORD:?required}"
+    depends_on:
+      auth-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:8001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - recipe-platform
+
+  recipe-service:
+    build:
+      context: .
+      dockerfile: docker/recipe-service.Dockerfile
+    restart: unless-stopped
+    environment:
+      APP_HOST: 0.0.0.0
+      APP_PROTOCOL: http
+      APP_API_PREFIX: /api/v1
+      RECIPE_SERVICE_PORT: 8002
+      AUTH_SERVICE_URL: http://auth-service:8001
+      INTERACTION_SERVICE_URL: http://interaction-service:8003
+      JWT_SECRET_KEY: "${JWT_SECRET_KEY:?required}"
+      JWT_TOKEN_TYPE: Bearer
+      JWT_ACCESS_TOKEN_LIFETIME: 86400
+      SERVICE_JWT_SECRET: "${SERVICE_JWT_SECRET:?required}"
+      SERVICE_TOKEN_LIFETIME: 300
+      RABBITMQ_URL: "amqp://recipes:${RABBIT_PASSWORD:?required}@rabbitmq:5672"
+      RABBITMQ_EXCHANGE: recipe-platform.events
+      RABBITMQ_RECIPE_DELETED_QUEUE: interaction.recipe-deleted
+      RABBITMQ_RECIPE_DELETED_ROUTING_KEY: recipe.deleted
+      RECIPE_DB_HOST: recipe-db
+      RECIPE_DB_PORT: 5432
+      RECIPE_DB_NAME: recipe_db
+      RECIPE_DB_USER: recipe_db
+      RECIPE_DB_PASSWORD: "${RECIPE_DB_PASSWORD:?required}"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      recipe-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:8002/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - recipe-platform
+
+  interaction-service:
+    build:
+      context: .
+      dockerfile: docker/interaction-service.Dockerfile
+    restart: unless-stopped
+    environment:
+      APP_HOST: 0.0.0.0
+      APP_PROTOCOL: http
+      APP_API_PREFIX: /api/v1
+      INTERACTION_SERVICE_PORT: 8003
+      AUTH_SERVICE_URL: http://auth-service:8001
+      RECIPE_SERVICE_URL: http://recipe-service:8002
+      JWT_SECRET_KEY: "${JWT_SECRET_KEY:?required}"
+      JWT_TOKEN_TYPE: Bearer
+      JWT_ACCESS_TOKEN_LIFETIME: 86400
+      SERVICE_JWT_SECRET: "${SERVICE_JWT_SECRET:?required}"
+      SERVICE_TOKEN_LIFETIME: 300
+      RABBITMQ_URL: "amqp://recipes:${RABBIT_PASSWORD:?required}@rabbitmq:5672"
+      RABBITMQ_EXCHANGE: recipe-platform.events
+      RABBITMQ_RECIPE_DELETED_QUEUE: interaction.recipe-deleted
+      RABBITMQ_RECIPE_DELETED_ROUTING_KEY: recipe.deleted
+      INTERACTION_DB_HOST: interaction-db
+      INTERACTION_DB_PORT: 5432
+      INTERACTION_DB_NAME: interaction_db
+      INTERACTION_DB_USER: interaction_db
+      INTERACTION_DB_PASSWORD: "${INTERACTION_DB_PASSWORD:?required}"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      interaction-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://localhost:8003/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - recipe-platform
+
+  auth-db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: auth_db
+      POSTGRES_USER: auth_db
+      POSTGRES_PASSWORD: "${AUTH_DB_PASSWORD:?required}"
+    volumes:
+      - auth-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U auth_db -d auth_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - recipe-platform
+
+  recipe-db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: recipe_db
+      POSTGRES_USER: recipe_db
+      POSTGRES_PASSWORD: "${RECIPE_DB_PASSWORD:?required}"
+    volumes:
+      - recipe-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U recipe_db -d recipe_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - recipe-platform
+
+  interaction-db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: interaction_db
+      POSTGRES_USER: interaction_db
+      POSTGRES_PASSWORD: "${INTERACTION_DB_PASSWORD:?required}"
+    volumes:
+      - interaction-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U interaction_db -d interaction_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - recipe-platform
+
+  rabbitmq:
+    volumes:
+      - rabbit-data:/var/lib/rabbitmq
+    hostname: rabbitmq
+    image: rabbitmq:3.13-management
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: recipes
+      RABBITMQ_DEFAULT_PASS: "${RABBIT_PASSWORD:?required}"
+    healthcheck:
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_port_connectivity"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks:
+      - recipe-platform
+
+networks:
+  recipe-platform:
+    driver: bridge
+
+volumes:
+  auth-data:
+  recipe-data:
+  interaction-data:
+  rabbit-data:
