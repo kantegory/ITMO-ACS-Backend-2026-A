@@ -10,6 +10,20 @@ import (
 	"recipehub/internal/config"
 )
 
+func TestHealthResponseIsNotCached(t *testing.T) {
+	t.Parallel()
+
+	router := NewRouter(config.ServiceConfig{Name: "gateway"})
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET /healthz returned %d", recorder.Code)
+	}
+	if got := recorder.Result().Header.Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
+}
+
 func TestRouterForwardsPublicRoutesToOwners(t *testing.T) {
 	t.Parallel()
 
