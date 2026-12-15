@@ -24,7 +24,6 @@ func NewRouter(cfg config.ServiceConfig) http.Handler {
 	engagement := newReverseProxy("engagement-service", cfg.EngagementURL)
 
 	router.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
 		response.RespondJSON(w, http.StatusOK, map[string]any{
 			"status":  "ok",
 			"service": cfg.Name,
