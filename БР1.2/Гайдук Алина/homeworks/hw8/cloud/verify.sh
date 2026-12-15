@@ -29,8 +29,8 @@ kubectl --namespace "$KUBE_NAMESPACE" rollout status --timeout=3m \
     statefulset/postgres statefulset/rabbitmq
 
 check=(baseline)
-if [[ $# == 1 ]]; then
-    check=(verify "$1")
+if (( $# > 0 )); then
+    check=(verify "$@")
 fi
 helm status "$HELM_RELEASE" --namespace "$KUBE_NAMESPACE" -o json \
     | python3 "$(dirname "$0")/release.py" "${check[@]}"

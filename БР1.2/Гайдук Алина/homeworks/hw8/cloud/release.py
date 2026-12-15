@@ -71,14 +71,11 @@ def plan(status, revision, prefix, selected, delta, sha, chart_changed, pods):
 
     values = status["config"].copy()
     migrate = "sourceRevision" not in values
+    images = image_references(values, prefix)
     if migrate:
-        if values.pop("imagePrefix") != prefix:
-            raise ValueError("Initial release belongs to a different registry")
+        images = running_images(pods, images)
+        values.pop("imagePrefix")
         values.pop("imageTag")
-        tags = {name: f"{prefix}{name}:{base}" for name in SERVICES}
-        images = running_images(pods, tags)
-    else:
-        images = {name: values["services"][name]["image"] for name in SERVICES}
 
     for name in selected:
         images[name] = delta["services"][name]["image"]
@@ -94,13 +91,29 @@ def plan(status, revision, prefix, selected, delta, sha, chart_changed, pods):
     return upgrade, values
 
 
-def verify(status, values, pods):
+def image_references(values, prefix):
+    """Validate rollback targets, including the original SHA-tagged installation."""
+    if "sourceRevision" not in values:
+        if values["imagePrefix"] != prefix:
+            raise ValueError("Initial release belongs to a different registry")
+        tag = commit(values["imageTag"])
+        return {name: f"{prefix}{name}:{tag}" for name in SERVICES}
+    commit(values["sourceRevision"])
+    images = {name: values["services"][name]["image"] for name in SERVICES}
+    for name, image in images.items():
+        check_image(prefix, name, image)
+    return images
+
+
+def verify(status, values, pods, prefix):
     if values != status["config"]:
         raise ValueError("Deployed Helm values differ from the release plan")
-    expected = {name: values["services"][name]["image"] for name in SERVICES}
+    expected = image_references(values, prefix)
     actual = running_images(pods, expected)
-    if actual != expected:
+    if "sourceRevision" in values and actual != expected:
         raise ValueError("Running image digests differ from the release plan")
+    for name, image in actual.items():
+        check_image(prefix, name, image)
     return actual
 
 
@@ -134,8 +147,10 @@ def main():
         path.write_text(json.dumps(values, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print("upgrade" if upgrade else "verify")
     elif command == "verify":
+        if len(sys.argv) > 3 and revision != int(sys.argv[3]):
+            raise ValueError("Unexpected Helm revision after deployment or rollback")
         values = json.loads(path.read_text(encoding="utf-8"))
-        actual = verify(status, values, get_pods())
+        actual = verify(status, values, get_pods(), registry_prefix(os.environ["YC_REGISTRY_ID"]))
         for name in sorted(SERVICES):
             print(name, actual[name])
         print(f"Verified Helm revision {revision} at {sha}")

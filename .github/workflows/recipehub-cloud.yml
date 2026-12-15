@@ -29,7 +29,7 @@ env:
 
 jobs:
   baseline:
-    name: Read the deployed Helm revision
+    name: Detect rollback requests or read the deployed Helm revision
     if: ${{ !github.event.deleted }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -40,17 +40,29 @@ jobs:
     outputs:
       sha: ${{ steps.release.outputs.sha }}
       revision: ${{ steps.release.outputs.revision }}
+      current: ${{ steps.request.outputs.current }}
+      target: ${{ steps.request.outputs.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
+      - name: Detect a dedicated rollback request in this push
+        id: request
+        shell: bash
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+        run: python3 "$HW8_DIR/rollback.py" request >> "$GITHUB_OUTPUT"
+
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        if: ${{ steps.request.outputs.target == '' }}
         with:
           version: v4.3.3
 
       - name: Read the source commit and revision before selecting services
         id: release
+        if: ${{ steps.request.outputs.target == '' }}
         shell: bash
         env: &cluster
           KUBECONFIG: ${{ runner.temp }}/recipehub.kubeconfig
@@ -68,7 +80,7 @@ jobs:
   ci:
     name: Validate RecipeHub and select services
     needs: baseline
-    if: ${{ !cancelled() && !github.event.deleted }}
+    if: ${{ needs.baseline.outputs.target == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -323,21 +335,24 @@ jobs:
           overwrite: true
 
   deploy:
-    name: Deploy and verify RecipeHub in K3s
+    name: ${{ needs.baseline.outputs.target != '' && 'Roll back and verify RecipeHub in K3s' || 'Deploy and verify RecipeHub in K3s' }}
     needs: [baseline, ci, integration, publish]
     if: >-
-      ${{ !cancelled() && needs.baseline.result == 'success' && needs.ci.result == 'success' &&
-          needs.integration.result == 'success' &&
-          (needs.publish.result == 'success' ||
-           (needs.publish.result == 'skipped' && needs.ci.outputs.services == '[]')) }}
+      ${{ !cancelled() && needs.baseline.result == 'success' &&
+          (needs.baseline.outputs.target != '' ||
+           (needs.ci.result == 'success' && needs.integration.result == 'success' &&
+            (needs.publish.result == 'success' ||
+             (needs.publish.result == 'skipped' && needs.ci.outputs.services == '[]')))) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     environment: recipehub-cloud
     permissions:
       contents: read
       id-token: write
     env:
       BASE_REVISION: ${{ needs.baseline.outputs.revision }}
+      CURRENT_REVISION: ${{ needs.baseline.outputs.current }}
+      TARGET_REVISION: ${{ needs.baseline.outputs.target }}
       SERVICES: ${{ needs.ci.outputs.services }}
       CHART_CHANGED: ${{ needs.ci.outputs.chart_changed }}
       YC_REGISTRY_ID: ${{ vars.YC_REGISTRY_ID }}
@@ -358,10 +373,29 @@ jobs:
           name: release-${{ github.sha }}
           path: ${{ runner.temp }}/release
 
-      - name: Upgrade Helm, check rollouts and test the public Gateway
+      - name: Apply the release operation and verify the public Gateway
         shell: bash
         env: *cluster
         run: |
-          trap 'rm -f -- "$KUBECONFIG"' EXIT
+          finish() {
+            python3 "$HW8_DIR/rollback.py" history > "$RUNNER_TEMP/helm-history.tmp" \
+              && mv "$RUNNER_TEMP/helm-history.tmp" "$RUNNER_TEMP/helm-history.json" \
+              || echo "::warning::Could not export Helm history"
+            rm -f -- "$KUBECONFIG"
+          }
+          trap finish EXIT
           python3 "$HW8_DIR/cloud/github_oidc.py"
-          bash "$HW8_DIR/cloud/deploy.sh"
+          if [[ -n "$TARGET_REVISION" ]]; then
+            python3 "$HW8_DIR/rollback.py" manual
+          else
+            bash "$HW8_DIR/cloud/deploy.sh"
+          fi
+
+      - name: Save Helm history even if deployment failed
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: helm-history-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/helm-history.json
+          if-no-files-found: warn
+          retention-days: 30

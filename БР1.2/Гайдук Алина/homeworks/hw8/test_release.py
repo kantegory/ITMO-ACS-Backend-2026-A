@@ -108,12 +108,20 @@ class ReleaseTest(unittest.TestCase):
         for item in pods:
             item["spec"]["containers"][0]["image"] = item["status"]["containerStatuses"][0]["imageID"]
         values = release()["config"]
-        self.assertEqual(verify(release(), values, pods)["gateway"], image("gateway"))
+        self.assertEqual(verify(release(), values, pods, PREFIX)["gateway"], image("gateway"))
         with self.assertRaisesRegex(ValueError, "Helm values"):
-            verify(release(), {**values, "sourceRevision": NEW}, pods)
+            verify(release(), {**values, "sourceRevision": NEW}, pods, PREFIX)
         pods[0]["status"]["containerStatuses"][0]["imageID"] = image("blog-service", "2")
         with self.assertRaisesRegex(ValueError, "digests differ"):
-            verify(release(), values, pods)
+            verify(release(), values, pods, PREFIX)
+
+    def test_check_tagged_installation_after_rollback(self):
+        pods = [pod(name) for name in sorted(SERVICES)]
+        values = {"imagePrefix": PREFIX, "imageTag": OLD}
+        self.assertEqual(verify({"config": values}, values, pods, PREFIX)["gateway"], image("gateway"))
+        pods[0]["status"]["containerStatuses"][0]["imageID"] = image("gateway")
+        with self.assertRaisesRegex(ValueError, "pinned image"):
+            verify({"config": values}, values, pods, PREFIX)
 
     @unittest.skipUnless(shutil.which("helm"), "Helm is required to compare manifests")
     def test_only_blog_app_and_init_container_change_in_rendered_chart(self):
