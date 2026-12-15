@@ -1,0 +1,269 @@
+name: RecipeHub Cloud (HW8)
+
+on:
+  push:
+    branches: [hw8]
+    paths:
+      - '.github/workflows/recipehub-cloud.yml'
+      - 'БР1.2/Гайдук Алина/labs/lab3/**'
+      - 'БР1.2/Гайдук Алина/labs/lab4/postman/RecipeHub-LR4.postman_collection.json'
+      - 'БР1.2/Гайдук Алина/labs/lab7/chart/**'
+      - 'БР1.2/Гайдук Алина/homeworks/hw8/**'
+      - '!БР1.2/Гайдук Алина/homeworks/hw8/evidence/**'
+      - '!**/*.md'
+      - '!**/*.pdf'
+
+permissions:
+  contents: read
+
+env:
+  APP_DIR: БР1.2/Гайдук Алина/labs/lab3
+  POSTMAN_COLLECTION: БР1.2/Гайдук Алина/labs/lab4/postman/RecipeHub-LR4.postman_collection.json
+  CHART_DIR: БР1.2/Гайдук Алина/labs/lab7/chart
+  HW8_DIR: БР1.2/Гайдук Алина/homeworks/hw8
+
+jobs:
+  ci:
+    name: Validate RecipeHub and select services
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      services: ${{ steps.changes.outputs.services }}
+    env:
+      GOFLAGS: -mod=readonly
+      CGO_ENABLED: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check application, test collection and Helm chart files
+        id: prepare
+        run: |
+          files=(
+            "$APP_DIR"/{go.mod,go.sum,docker-compose.yml,docs/openapi.yaml}
+            "$POSTMAN_COLLECTION"
+            "$CHART_DIR"/{Chart.yaml,values.yaml,templates/app.yaml}
+          )
+          for service in gateway identity-service catalog-service recipe-service blog-service engagement-service; do
+            files+=("$APP_DIR/cmd/$service/main.go" "$APP_DIR/docker/$service/Dockerfile")
+          done
+
+          for file in "${files[@]}"; do
+            if [[ ! -f "$file" || ! -s "$file" ]]; then
+              echo "::error file=$file::Required file is missing or empty"
+              exit 1
+            fi
+          done
+          echo "Found all ${#files[@]} required files."
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ env.APP_DIR }}/go.mod
+          cache-dependency-path: ${{ env.APP_DIR }}/go.sum
+
+      - name: Check Go formatting
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          unformatted=$(gofmt -l .)
+          if [[ -n "$unformatted" ]]; then
+            printf 'Run gofmt on these files:\n%s\n' "$unformatted"
+            exit 1
+          fi
+
+      - name: Vet Go packages
+        working-directory: ${{ env.APP_DIR }}
+        run: go vet ./...
+
+      - name: Run Go unit tests
+        working-directory: ${{ env.APP_DIR }}
+        run: go test -count=1 ./...
+
+      - name: Validate Docker Compose
+        run: |
+          docker compose --env-file /dev/null -f "$APP_DIR/docker-compose.yml" config --quiet
+          docker compose --env-file /dev/null -f "$APP_DIR/docker-compose.yml" \
+            -f "$HW8_DIR/compose.ci.yaml" config --quiet
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+
+      - name: Lint and render Helm chart
+        run: |
+          helm lint --strict "$CHART_DIR"
+          helm template recipehub "$CHART_DIR" --set-string "imageTag=$GITHUB_SHA" > /dev/null
+
+      - name: Test CI scripts
+        run: python3 -B -m unittest discover -s "$HW8_DIR" -v
+
+      - name: Select services affected by this push
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.before }}
+        run: |
+          services=$(python3 "$HW8_DIR/changed_services.py" "$APP_DIR" "$BASE_SHA")
+          echo "services=$services" >> "$GITHUB_OUTPUT"
+          echo "Services selected for image builds: $services"
+
+  build:
+    name: Build ${{ matrix.service }}
+    needs: ci
+    if: ${{ needs.ci.outputs.services != '' && needs.ci.outputs.services != '[]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.ci.outputs.services) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and export the versioned image
+        working-directory: ${{ env.APP_DIR }}
+        shell: bash
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: |
+          image="recipehub-$SERVICE:$GITHUB_SHA"
+          docker buildx build --platform linux/amd64 --load \
+            --file "docker/$SERVICE/Dockerfile" \
+            --build-arg "VERSION=$GITHUB_SHA" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$image" .
+
+          metadata=$(docker image inspect --format \
+            '{{.Os}}/{{.Architecture}}:{{index .Config.Labels "org.opencontainers.image.version"}}' "$image")
+          if [[ "$metadata" != "linux/amd64:$GITHUB_SHA" ]]; then
+            echo "::error::Unexpected platform or version for $image ($metadata)"
+            exit 1
+          fi
+          docker image save --output "$RUNNER_TEMP/recipehub-$SERVICE.tar" "$image"
+
+      - name: Save image for subsequent jobs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: recipehub-${{ matrix.service }}-${{ github.sha }}
+          path: ${{ runner.temp }}/recipehub-${{ matrix.service }}.tar
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+          overwrite: true
+
+  integration:
+    name: Test RecipeHub with Newman
+    needs: [ci, build]
+    # Changes to the collection or Compose still require the API test with an empty matrix.
+    if: >-
+      ${{ !cancelled() && needs.ci.result == 'success' &&
+          (needs.build.result == 'success' ||
+           (needs.build.result == 'skipped' && needs.ci.outputs.services == '[]')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      archive_hash: ${{ steps.newman.outputs.archive_hash }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Download images from the build matrix
+        if: ${{ needs.build.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: recipehub-*-${{ github.sha }}
+          path: ${{ runner.temp }}/images
+          merge-multiple: true
+
+      - name: Run the LR4 collection against the Compose stack
+        id: newman
+        shell: bash
+        env:
+          SERVICES: ${{ needs.ci.outputs.services }}
+        run: |
+          if [[ "$SERVICES" != '[]' ]]; then
+            cd "$RUNNER_TEMP/images"
+            hash=$(sha256sum recipehub-*.tar | sha256sum | cut -d' ' -f1)
+            cd "$GITHUB_WORKSPACE"
+          fi
+          python3 "$HW8_DIR/integration.py" --services "$SERVICES" \
+            --images "$RUNNER_TEMP/images" --report "$RUNNER_TEMP/newman.xml"
+          echo "archive_hash=${hash:-}" >> "$GITHUB_OUTPUT"
+
+      - name: Save Newman results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: newman-${{ github.sha }}
+          path: ${{ runner.temp }}/newman.xml
+          if-no-files-found: warn
+          retention-days: 7
+          overwrite: true
+
+  publish:
+    name: Publish tested images to Yandex Container Registry
+    needs: [ci, build, integration]
+    if: ${{ needs.ci.outputs.services != '[]' && needs.ci.outputs.services != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: recipehub-cloud
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: recipehub-*-${{ github.sha }}
+          path: ${{ runner.temp }}/images
+          merge-multiple: true
+
+      - name: Check archives against the successful Newman run
+        shell: bash
+        working-directory: ${{ runner.temp }}/images
+        env:
+          EXPECTED_HASH: ${{ needs.integration.outputs.archive_hash }}
+        run: |
+          hash=$(sha256sum recipehub-*.tar | sha256sum | cut -d' ' -f1)
+          if [[ "$hash" != "$EXPECTED_HASH" ]]; then
+            echo "::error::Downloaded images differ from the tested archives"
+            exit 1
+          fi
+
+      - name: Sign in to Yandex Container Registry via GitHub OIDC
+        uses: yc-actions/yc-cr-login@ee42362bcacb854964afa3a3180ca8ae6dd388f8 # v3.0.2
+        with:
+          yc-sa-id: ${{ vars.YC_SA_ID }}
+
+      - name: Push by commit and verify pulls by digest
+        shell: bash
+        env:
+          SERVICES: ${{ needs.ci.outputs.services }}
+          YC_REGISTRY_ID: ${{ vars.YC_REGISTRY_ID }}
+        run: |
+          python3 "$HW8_DIR/publish.py" --services "$SERVICES" \
+            --images "$RUNNER_TEMP/images" --output "$RUNNER_TEMP/images.json"
+
+      - name: Save pinned image references for deployment
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ github.sha }}
+          path: ${{ runner.temp }}/images.json
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
