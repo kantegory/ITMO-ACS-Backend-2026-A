@@ -16,6 +16,11 @@ on:
 permissions:
   contents: read
 
+# A later push must see the revision actually deployed by the preceding run.
+concurrency:
+  group: recipehub-cloud-hw8
+  cancel-in-progress: false
+
 env:
   APP_DIR: БР1.2/Гайдук Алина/labs/lab3
   POSTMAN_COLLECTION: БР1.2/Гайдук Алина/labs/lab4/postman/RecipeHub-LR4.postman_collection.json
@@ -23,13 +28,52 @@ env:
   HW8_DIR: БР1.2/Гайдук Алина/homeworks/hw8
 
 jobs:
+  baseline:
+    name: Read the deployed Helm revision
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: recipehub-cloud
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      sha: ${{ steps.release.outputs.sha }}
+      revision: ${{ steps.release.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+
+      - name: Read the source commit and revision before selecting services
+        id: release
+        shell: bash
+        env: &cluster
+          KUBECONFIG: ${{ runner.temp }}/recipehub.kubeconfig
+          KUBE_SERVER: ${{ vars.KUBE_SERVER }}
+          KUBE_CA_B64: ${{ vars.KUBE_CA_B64 }}
+          KUBE_NAMESPACE: ${{ vars.KUBE_NAMESPACE }}
+          HELM_DRIVER: configmap
+          HELM_RELEASE: ${{ vars.HELM_RELEASE }}
+        run: |
+          trap 'rm -f -- "$KUBECONFIG"' EXIT
+          python3 "$HW8_DIR/cloud/github_oidc.py"
+          helm status "$HELM_RELEASE" --namespace "$KUBE_NAMESPACE" -o json \
+            | python3 "$HW8_DIR/cloud/release.py" baseline | tee -a "$GITHUB_OUTPUT"
+
   ci:
     name: Validate RecipeHub and select services
-    if: ${{ !github.event.deleted }}
+    needs: baseline
+    if: ${{ !cancelled() && !github.event.deleted }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
       services: ${{ steps.changes.outputs.services }}
+      chart_changed: ${{ steps.changes.outputs.chart_changed }}
     env:
       GOFLAGS: -mod=readonly
       CGO_ENABLED: '0'
@@ -102,14 +146,24 @@ jobs:
       - name: Test CI scripts
         run: python3 -B -m unittest discover -s "$HW8_DIR" -v
 
-      - name: Select services affected by this push
+      - name: Compare application and chart with the deployed commit
         id: changes
         env:
-          BASE_SHA: ${{ github.event.before }}
+          BASE_SHA: ${{ needs.baseline.outputs.sha }}
         run: |
+          : "${BASE_SHA:?Could not read the deployed revision}"
+          if [[ "$BASE_SHA" != "$GITHUB_SHA" ]] && git merge-base --is-ancestor HEAD "$BASE_SHA"; then
+            echo "::error::This run predates the deployed release"
+            exit 1
+          fi
           services=$(python3 "$HW8_DIR/changed_services.py" "$APP_DIR" "$BASE_SHA")
+          chart_changed=false
+          if ! git diff --quiet "$BASE_SHA" HEAD -- "$CHART_DIR" ':(exclude)**/*.md' ':(exclude)**/*.pdf'; then
+            chart_changed=true
+          fi
           echo "services=$services" >> "$GITHUB_OUTPUT"
-          echo "Services selected for image builds: $services"
+          echo "chart_changed=$chart_changed" >> "$GITHUB_OUTPUT"
+          echo "Services selected for image builds: $services. Chart changed: $chart_changed"
 
   build:
     name: Build ${{ matrix.service }}
@@ -268,18 +322,26 @@ jobs:
           retention-days: 30
           overwrite: true
 
-  verify-cluster:
-    name: Verify the K3s environment and namespace permissions
-    needs: [integration, publish]
+  deploy:
+    name: Deploy and verify RecipeHub in K3s
+    needs: [baseline, ci, integration, publish]
     if: >-
-      ${{ !cancelled() && needs.integration.result == 'success' &&
-          (needs.publish.result == 'success' || needs.publish.result == 'skipped') }}
+      ${{ !cancelled() && needs.baseline.result == 'success' && needs.ci.result == 'success' &&
+          needs.integration.result == 'success' &&
+          (needs.publish.result == 'success' ||
+           (needs.publish.result == 'skipped' && needs.ci.outputs.services == '[]')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 15
     environment: recipehub-cloud
     permissions:
       contents: read
       id-token: write
+    env:
+      BASE_REVISION: ${{ needs.baseline.outputs.revision }}
+      SERVICES: ${{ needs.ci.outputs.services }}
+      CHART_CHANGED: ${{ needs.ci.outputs.chart_changed }}
+      YC_REGISTRY_ID: ${{ vars.YC_REGISTRY_ID }}
+      APP_BASE_URL: ${{ vars.APP_BASE_URL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -289,17 +351,17 @@ jobs:
         with:
           version: v4.3.3
 
-      - name: Check GitHub OIDC, RBAC, Helm and the public Gateway
+      - name: Download the published image digests from this run
+        if: ${{ needs.publish.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-${{ github.sha }}
+          path: ${{ runner.temp }}/release
+
+      - name: Upgrade Helm, check rollouts and test the public Gateway
         shell: bash
-        env:
-          KUBECONFIG: ${{ runner.temp }}/recipehub.kubeconfig
-          KUBE_SERVER: ${{ vars.KUBE_SERVER }}
-          KUBE_CA_B64: ${{ vars.KUBE_CA_B64 }}
-          KUBE_NAMESPACE: ${{ vars.KUBE_NAMESPACE }}
-          HELM_DRIVER: configmap
-          HELM_RELEASE: ${{ vars.HELM_RELEASE }}
-          APP_BASE_URL: ${{ vars.APP_BASE_URL }}
+        env: *cluster
         run: |
           trap 'rm -f -- "$KUBECONFIG"' EXIT
           python3 "$HW8_DIR/cloud/github_oidc.py"
-          bash "$HW8_DIR/cloud/verify.sh"
+          bash "$HW8_DIR/cloud/deploy.sh"

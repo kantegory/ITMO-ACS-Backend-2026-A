@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Readiness and authorization checks only. This job does not change the release.
+# Read-only checks. Pass the planned values to also check all running image digests.
 set -euo pipefail
 
 : "${KUBECONFIG:?}" "${KUBE_NAMESPACE:?}" "${HELM_RELEASE:?}" "${APP_BASE_URL:?}"
@@ -22,20 +22,19 @@ expect_denied create rolebindings.rbac.authorization.k8s.io
 expect_denied list nodes
 expect_denied patch deployments.apps --namespace kube-system
 
-helm status "$HELM_RELEASE" --namespace "$KUBE_NAMESPACE" -o json \
-    | python3 -c 'import json, sys
-release = json.load(sys.stdin)
-print("Helm revision", release["version"], release["info"]["status"])
-if release["info"]["status"] != "deployed":
-    sys.exit("RecipeHub release is not deployed")'
-
 "${kube[@]}" get deployments,statefulsets,ingress,pvc
-"${kube[@]}" wait --for=condition=Available --timeout=90s \
+kubectl --namespace "$KUBE_NAMESPACE" rollout status --timeout=3m \
     deployment/gateway deployment/identity-service deployment/catalog-service \
-    deployment/recipe-service deployment/blog-service deployment/engagement-service
-for service in postgres rabbitmq; do
-    "${kube[@]}" rollout status "statefulset/$service" --timeout=90s
-done
+    deployment/recipe-service deployment/blog-service deployment/engagement-service \
+    statefulset/postgres statefulset/rabbitmq
+
+check=(baseline)
+if [[ $# == 1 ]]; then
+    check=(verify "$1")
+fi
+helm status "$HELM_RELEASE" --namespace "$KUBE_NAMESPACE" -o json \
+    | python3 "$(dirname "$0")/release.py" "${check[@]}"
+
 for endpoint in /healthz /api/v1/dish-types; do
     curl -fsS --connect-timeout 8 --max-time 15 --retry 3 "$APP_BASE_URL$endpoint" \
         | python3 -c 'import json,sys
