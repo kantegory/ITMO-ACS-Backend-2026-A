@@ -217,3 +217,20 @@ sudo env KUBECONFIG=/etc/rancher/k3s/k3s.yaml HELM_DRIVER=configmap \
 ```bash
 python3 -B -m unittest discover -s 'БР1.2/Гайдук Алина/homeworks/hw8' -p test_rollback.py -v
 ```
+
+## Проверка пайплайна в облаке
+
+Эксперименты проведены 16 декабря 2026 года по московскому времени в ветке `hw8`. Перед началом в K3s работала ревизия 2. Для проверки выборочного обновления использован заголовок `Cache-Control` в ответе Gateway на `GET /healthz`.
+
+| Сценарий | Запуск | Результат |
+| --- | --- | --- |
+| Тест требует отсутствующий заголовок | [№ 5 · ошибка CI](https://github.com/wurlinney/ITMO-ACS-Backend-2026-A/actions/runs/49655532664) | `TestHealthResponseIsNotCached` упал. Сборка, Newman, публикация и деплой пропущены. Активна ревизия 2 |
+| Исправление Gateway | [№ 6 · успех](https://github.com/wurlinney/ITMO-ACS-Backend-2026-A/actions/runs/49656079847) | Матрица содержит только `Build gateway`. В ревизии 3 изменился один образ. Gateway возвращает `Cache-Control: no-store` |
+| Недоступный путь readiness-пробы | [№ 7 · ошибка деплоя](https://github.com/wurlinney/ITMO-ACS-Backend-2026-A/actions/runs/49657347703) | Ревизия 4 не прошла проверку готовности. Скрипт автоматически восстановил ревизию 3 под номером 5. Повторные проверки прошли, задание сохранило код ошибки 1 |
+| Ручной откат с ревизии 5 к ревизии 2 | [№ 8 · успех](https://github.com/wurlinney/ITMO-ACS-Backend-2026-A/actions/runs/49659459221) | В ревизии 6 восстановлен исходный digest Gateway, заголовок исчез. Сборка и публикация пропущены |
+| Удаление временных изменений | [№ 9 · контрольный запуск](https://github.com/wurlinney/ITMO-ACS-Backend-2026-A/actions/runs/49659916051) | Код Gateway и чарт восстановлены, файл запроса удалён. Проверена ревизия 6 без обновления |
+| Изменение только README | [История запусков](https://github.com/wurlinney/ITMO-ACS-Backend-2026-A/actions/workflows/recipehub-cloud.yml) | Для проверки фильтра `paths` этот раздел добавлен отдельным коммитом. Его SHA можно сопоставить с историей запусков |
+
+В ходе эксперимента менялся только Gateway. Его исходный digest начинался с `sha256:ea6c5187ac92`, тестовый — с `sha256:200423cf5aa7`. У пяти остальных сервисов приложения, PostgreSQL и RabbitMQ сохранились UID подов. Оба тома остались подключены.
+
+Во время неудачного обновления новый под Gateway не прошёл readiness-пробу по пути `/hw8-not-ready`. Пока Kubernetes сохранял предыдущий под в работе, контрольные запросы к `/healthz` и `/api/v1/dish-types` вернули HTTP 200. [Журнал автоотката](https://github.com/wurlinney/ITMO-ACS-Backend-2026-A/actions/runs/49657347703/job/152948283827) и [журнал ручного отката](https://github.com/wurlinney/ITMO-ACS-Backend-2026-A/actions/runs/49659459221/job/152953947915) содержат номера восстановленных ревизий и результаты проверок API.
