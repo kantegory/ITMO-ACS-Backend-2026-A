@@ -1,0 +1,290 @@
+---
+- name: Развёртывание RecipeHub и проверка API
+  hosts: recipehub
+  become: true
+  gather_facts: false
+
+  vars:
+    recipehub_root: /opt/recipehub
+    recipehub_project: recipehub-lab5
+    recipehub_image_tag: "{{ recipehub_source_digest.stat.checksum }}"
+    recipehub_release: "{{ recipehub_root }}/releases/{{ recipehub_image_tag }}"
+    recipehub_compose_dir: "{{ recipehub_release }}/lab3"
+    recipehub_compose_files:
+      - docker-compose.yml
+      - ../lab4/compose.server.yaml
+    recipehub_compose_environment:
+      RECIPEHUB_IMAGE_TAG: "{{ recipehub_image_tag }}"
+      RECIPEHUB_IMAGE_VERSION: "{{ recipehub_image_tag }}"
+      RECIPEHUB_POSTGRES_INIT_SQL: "{{ recipehub_root }}/init-multiple-databases.sql"
+    recipehub_compose_command:
+      - docker
+      - compose
+      - --project-name
+      - "{{ recipehub_project }}"
+      - --env-file
+      - "{{ recipehub_root }}/.env"
+      - -f
+      - docker-compose.yml
+      - -f
+      - ../lab4/compose.server.yaml
+    recipehub_go_services:
+      - gateway
+      - identity-service
+      - catalog-service
+      - recipe-service
+      - blog-service
+      - engagement-service
+
+  handlers:
+    - name: Проверить конфигурацию Nginx
+      ansible.builtin.command: nginx -t
+      changed_when: false
+      listen: Применить настройки Nginx
+
+    - name: Перечитать конфигурацию Nginx
+      ansible.builtin.systemd_service:
+        name: nginx
+        state: reloaded
+      listen: Применить настройки Nginx
+
+  tasks:
+    - name: Подготовить каталог для исходников
+      ansible.builtin.file:
+        path: "{{ recipehub_root }}/releases"
+        state: directory
+        owner: root
+        group: root
+        mode: '0750'
+
+    - name: Создать окружение RecipeHub при первом запуске
+      ansible.builtin.shell:
+        cmd: |
+          set -eu
+          umask 077
+          tmp=$(mktemp .env.XXXXXX)
+          trap 'rm -f -- "$tmp"' EXIT
+          for name in POSTGRES_PASSWORD RABBITMQ_PASSWORD JWT_ACCESS_SECRET JWT_REFRESH_SECRET SERVICE_TOKEN; do
+              secret=$(openssl rand -hex 32)
+              printf '%s=%s\n' "$name" "$secret" >> "$tmp"
+          done
+          ln -- "$tmp" .env || test -s .env
+        chdir: "{{ recipehub_root }}"
+        creates: "{{ recipehub_root }}/.env"
+      no_log: true
+
+    - name: Закрыть доступ к файлу окружения
+      ansible.builtin.file:
+        path: "{{ recipehub_root }}/.env"
+        state: file
+        owner: root
+        group: root
+        mode: '0600'
+
+    - name: Разместить SQL инициализации PostgreSQL по постоянному пути
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../lab3/docker/postgres/init-multiple-databases.sql"
+        dest: "{{ recipehub_root }}/init-multiple-databases.sql"
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Подготовить и передать версию исходников
+      block:
+        - name: Создать временный архив на управляющем узле
+          ansible.builtin.tempfile:
+            state: file
+            suffix: .tar
+          delegate_to: localhost
+          become: false
+          register: recipehub_source_archive
+          changed_when: false
+
+        - name: Собрать архив исходников ЛР3 и серверного Compose ЛР4
+          ansible.builtin.command:
+            argv:
+              - tar
+              - --create
+              - --file
+              - "{{ recipehub_source_archive.path }}"
+              - --directory
+              - "{{ playbook_dir }}/.."
+              - --sort=name
+              - --mtime=@0
+              - --owner=0
+              - --group=0
+              - --numeric-owner
+              - --mode=u+rwX,go+rX,go-w
+              - --
+              - lab3/.dockerignore
+              - lab3/cmd
+              - lab3/docker
+              - lab3/docker-compose.yml
+              - lab3/docs/openapi.yaml
+              - lab3/go.mod
+              - lab3/go.sum
+              - lab3/internal
+              - lab4/compose.server.yaml
+          delegate_to: localhost
+          become: false
+          changed_when: false
+
+        - name: Вычислить идентификатор версии исходников
+          ansible.builtin.stat:
+            path: "{{ recipehub_source_archive.path }}"
+            checksum_algorithm: sha256
+          delegate_to: localhost
+          become: false
+          register: recipehub_source_digest
+
+        - name: Создать каталог версии на ВМ
+          ansible.builtin.file:
+            path: "{{ recipehub_release }}"
+            state: directory
+            owner: root
+            group: root
+            mode: '0750'
+
+        - name: Распаковать исходники на ВМ
+          ansible.builtin.unarchive:
+            src: "{{ recipehub_source_archive.path }}"
+            dest: "{{ recipehub_release }}"
+            creates: "{{ recipehub_release }}/.source-ready"
+            owner: root
+            group: root
+
+        - name: Отметить успешную распаковку
+          ansible.builtin.file:
+            path: "{{ recipehub_release }}/.source-ready"
+            state: touch
+            access_time: preserve
+            modification_time: preserve
+            owner: root
+            group: root
+            mode: '0600'
+
+      always:
+        - name: Удалить временный архив управляющего узла
+          ansible.builtin.file:
+            path: "{{ recipehub_source_archive.path }}"
+            state: absent
+          delegate_to: localhost
+          become: false
+          changed_when: false
+          when: recipehub_source_archive.path is defined
+
+    - name: Проверить объединённую конфигурацию Compose
+      ansible.builtin.command:
+        argv: "{{ recipehub_compose_command + ['config', '--quiet'] }}"
+        chdir: "{{ recipehub_compose_dir }}"
+      environment: "{{ recipehub_compose_environment }}"
+      changed_when: false
+
+    - name: Проверить наличие образов для этой версии исходников
+      ansible.builtin.command:
+        argv:
+          - docker
+          - image
+          - ls
+          - --quiet
+          - --filter
+          - "reference=recipehub-{{ item }}:{{ recipehub_image_tag }}"
+      loop: "{{ recipehub_go_services }}"
+      register: recipehub_images
+      changed_when: false
+
+    - name: Последовательно собрать недостающие Go-образы
+      ansible.builtin.command:
+        argv: "{{ recipehub_compose_command + ['build', item.item] }}"
+        chdir: "{{ recipehub_compose_dir }}"
+      environment: "{{ recipehub_compose_environment }}"
+      loop: "{{ recipehub_images.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.stdout | trim | length == 0
+
+    - name: Запустить контейнеры и дождаться их готовности
+      community.docker.docker_compose_v2:
+        project_src: "{{ recipehub_compose_dir }}"
+        project_name: "{{ recipehub_project }}"
+        files: "{{ recipehub_compose_files }}"
+        env_files:
+          - ../../../.env
+        state: present
+        build: never
+        pull: missing
+        wait: true
+        wait_timeout: 240
+      environment: "{{ recipehub_compose_environment }}"
+      register: recipehub_start
+      until: recipehub_start is succeeded
+      retries: 3
+      delay: 10
+
+    - name: Проверить стандартный сайт Nginx
+      ansible.builtin.stat:
+        path: /etc/nginx/sites-enabled/default
+        follow: false
+      register: recipehub_nginx_default
+
+    - name: Проверить, что стандартный сайт не заменён локальной конфигурацией
+      ansible.builtin.assert:
+        that:
+          - not recipehub_nginx_default.stat.exists or recipehub_nginx_default.stat.lnk_source | default('') == '/etc/nginx/sites-available/default'
+
+    - name: Установить конфигурацию Nginx из ЛР4
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../lab4/nginx/recipehub.conf"
+        dest: /etc/nginx/sites-available/recipehub.conf
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Применить настройки Nginx
+
+    - name: Отключить стандартный сайт Nginx
+      ansible.builtin.file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+      notify: Применить настройки Nginx
+
+    - name: Включить сайт RecipeHub
+      ansible.builtin.file:
+        src: /etc/nginx/sites-available/recipehub.conf
+        path: /etc/nginx/sites-enabled/recipehub.conf
+        state: link
+      notify: Применить настройки Nginx
+
+    - name: Применить конфигурацию перед проверкой API
+      ansible.builtin.meta: flush_handlers
+
+    - name: Проверить Gateway и каталог через Nginx
+      ansible.builtin.uri:
+        url: "http://127.0.0.1{{ item }}"
+        status_code: 200
+        use_proxy: false
+      loop:
+        - /healthz
+        - /api/v1/dish-types
+      register: recipehub_api_checks
+      until: recipehub_api_checks.status | default(0) == 200
+      retries: 5
+      delay: 2
+
+    - name: Показать результаты HTTP-проверок
+      ansible.builtin.debug:
+        msg: "{{ item.item }} HTTP {{ item.status }}"
+      loop: "{{ recipehub_api_checks.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Получить состояние контейнеров RecipeHub
+      ansible.builtin.command:
+        argv: "{{ recipehub_compose_command + ['ps'] }}"
+        chdir: "{{ recipehub_compose_dir }}"
+      environment: "{{ recipehub_compose_environment }}"
+      register: recipehub_container_status
+      changed_when: false
+
+    - name: Показать состояние контейнеров RecipeHub
+      ansible.builtin.debug:
+        var: recipehub_container_status.stdout_lines

@@ -1,0 +1,111 @@
+name: recipehub-lab6
+
+services:
+  grafana:
+    image: grafana/grafana:13.3.2
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      GF_SERVER_HTTP_ADDR: 127.0.0.1
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Run bash deploy.sh to initialize .env}
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+      GF_SMTP_ENABLED: 'true'
+      GF_SMTP_HOST: ${GRAFANA_SMTP_HOST:-127.0.0.1:1025}
+      GF_SMTP_USER: ${GRAFANA_SMTP_USER:-}
+      GF_SMTP_PASSWORD: ${GRAFANA_SMTP_PASSWORD:-}
+      GF_SMTP_FROM_ADDRESS: ${GRAFANA_SMTP_FROM_ADDRESS:-grafana@recipehub.test}
+      GF_SMTP_FROM_NAME: RecipeHub Grafana
+      GF_SMTP_STARTTLS_POLICY: ${GRAFANA_SMTP_STARTTLS_POLICY:-OpportunisticStartTLS}
+      RECIPEHUB_ALERT_EMAIL: ${RECIPEHUB_ALERT_EMAIL:-ops@recipehub.test}
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/recipehub-dashboards:ro
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=512MB
+      - --web.listen-address=127.0.0.1:9090
+    volumes:
+      - prometheus_data:/prometheus
+      - ./prometheus:/etc/prometheus:ro
+
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    command:
+      - --path.rootfs=/host
+      - --web.listen-address=127.0.0.1:9100
+    volumes:
+      - /:/host:ro,rslave
+
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.30.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/blackbox_exporter/config.yml
+    volumes:
+      - ./blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+    ports:
+      - 127.0.0.1:9115:9115
+    networks:
+      - recipehub
+
+  loki:
+    image: grafana/loki:3.7.11
+    restart: unless-stopped
+    command:
+      - -config.file=/etc/loki/recipehub.yml
+    ports:
+      - 127.0.0.1:3100:3100
+    volumes:
+      - loki_data:/loki
+      - ./loki.yml:/etc/loki/recipehub.yml:ro
+
+  alloy:
+    image: grafana/alloy:v1.22.0
+    restart: unless-stopped
+    depends_on:
+      - loki
+    command:
+      - run
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+      - alloy_data:/var/lib/alloy/data
+
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    restart: unless-stopped
+    environment:
+      MP_DATABASE: /data/mailpit.db
+      MP_LABEL: RecipeHub
+      MP_MAX_MESSAGES: '100'
+      MP_DISABLE_VERSION_CHECK: 'true'
+    ports:
+      - 127.0.0.1:1025:1025
+      - 127.0.0.1:8025:8025
+    volumes:
+      - mailpit_data:/data
+
+networks:
+  recipehub:
+    external: true
+    name: ${RECIPEHUB_NETWORK:-recipehub-lab5_recipehub_net}
+
+volumes:
+  grafana_data:
+  prometheus_data:
+  loki_data:
+  alloy_data:
+  mailpit_data:
