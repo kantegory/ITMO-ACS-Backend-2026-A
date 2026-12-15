@@ -4,7 +4,7 @@
 
 [RecipeHub Cloud (HW8)](../../../../.github/workflows/recipehub-cloud.yml) запускается при push в ветку `hw8`, если изменились файлы приложения, коллекция Postman, Helm-чарт, файлы ДЗ8 или сам workflow. Изменения только в Markdown, PDF и каталоге `hw8/evidence/` пропускаются. [Деплой из ДЗ6](../../../../.github/workflows/deploy.yml) по-прежнему запускается при push в `hw6`.
 
-Задание `ci` проверяет проект и выбирает сервисы для сборки. Задание `build` собирает их Docker-образы и сохраняет в артефактах GitHub Actions. Затем `integration` запускает RecipeHub в Docker Compose и проверяет API через Newman. После успешных тестов `publish` отправляет проверенные образы в закрытый Yandex Container Registry. Только последнее задание получает доступ к облаку.
+Задание `ci` проверяет проект и выбирает сервисы для сборки. Задание `build` собирает их Docker-образы и сохраняет в артефактах GitHub Actions. Затем `integration` запускает RecipeHub в Docker Compose и проверяет API через Newman. После успешных тестов `publish` отправляет проверенные образы в закрытый Yandex Container Registry. Задание `verify-cluster` проверяет доступ к K3s и готовность установленного релиза.
 
 ## Файлы проекта
 
@@ -99,26 +99,57 @@ py -3 -B "БР1.2/Гайдук Алина/homeworks/hw8/integration.py"
 
 ### Доступ из GitHub Actions
 
-В окружении GitHub `recipehub-cloud` разрешена только ветка `hw8`. Переменные окружения `YC_REGISTRY_ID` и `YC_SA_ID` содержат идентификаторы закрытого реестра `recipehub-hw8` и сервисного аккаунта издателя. Только задание `publish` имеет разрешение `id-token: write`. [yc-cr-login](https://github.com/yc-actions/yc-cr-login) получает временный доступ через [федерацию удостоверений](https://yandex.cloud/ru/docs/iam/tutorials/wlif-github-integration) `recipehub-hw8-github` без постоянного ключа в GitHub.
+В окружении GitHub `recipehub-cloud` разрешена только ветка `hw8`. Переменные окружения `YC_REGISTRY_ID` и `YC_SA_ID` содержат идентификаторы закрытого реестра `recipehub-hw8` и сервисного аккаунта издателя. Разрешение `id-token: write` выдано только заданиям `publish` и `verify-cluster`. [yc-cr-login](https://github.com/yc-actions/yc-cr-login) получает временный доступ через [федерацию удостоверений](https://yandex.cloud/ru/docs/iam/tutorials/wlif-github-integration) `recipehub-hw8-github` без постоянного ключа в GitHub.
 
 Федерация доверяет издателю `https://token.actions.githubusercontent.com` с аудиторией `https://github.com/wurlinney`. К аккаунту публикации привязан субъект `repo:wurlinney/ITMO-ACS-Backend-2026-A:environment:recipehub-cloud`.
 
 | Сервисный аккаунт | Роль на реестре | Назначение |
 | --- | --- | --- |
 | `recipehub-hw8-push` | `container-registry.images.pusher` | Публикация и проверка образов в GitHub Actions |
-| `recipehub-hw8-pull` | `container-registry.images.puller` | Чтение образов будущим кластером |
+| `recipehub-hw8-pull` | `container-registry.images.puller` | Чтение образов узлом K3s |
 
-## Настройки следующих этапов
+## Облачный стенд
 
-Деплой в Kubernetes пока не подключён. Для него запланированы дополнительные настройки окружения `recipehub-cloud`.
+В Yandex Compute Cloud стенд работает на одной ВМ с Ubuntu 24.04, 2 vCPU, 4 ГиБ RAM и HDD 20 ГиБ. K3s v1.35.11+k3s1 использует Traefik и локальные тома. В namespace `recipehub-hw8` находятся шесть сервисов RecipeHub, PostgreSQL и RabbitMQ. Данные хранятся на диске этой ВМ, резервное копирование отключено.
 
-| Имя | Где хранить | Назначение |
-| --- | --- | --- |
-| `KUBE_NAMESPACE` | Variables | Пространство имён приложения в Kubernetes, в ЛР7 использовалось `recipehub-lab7` |
-| `HELM_RELEASE` | Variables | Имя релиза приложения, в ЛР7 использовалось `recipehub` |
-| `APP_BASE_URL` | Variables | Адрес Gateway для проверки `/healthz` и `/api/v1/dish-types` после обновления |
-| `KUBE_CONFIG` | Secrets | Содержимое kubeconfig для деплоя и отката в пространстве имён приложения |
+### Первоначальная установка
 
-Для выборочного обновления нужно будет добавить в Helm-чарт поддержку адресов из `images.json` и объединять их с версиями остальных компонентов последнего успешного релиза. Этот релиз должен стать базой сравнения, чтобы не потерять изменения из неудачных запусков.
+1. Для новой ВМ задать публичный ключ SSH и привязать аккаунт `recipehub-hw8-pull`. Подключаться нужно с адреса, с которого будет выполняться последующее администрирование. [bootstrap.sh](cloud/bootstrap.sh) ограничивает входящий SSH этим адресом и открывает TCP 80 для Gateway и 6443 для API Kubernetes. Административный kubeconfig остаётся на узле с правами `0600`.
+2. Скопировать на ВМ [каталог cloud](cloud) и [чарт ЛР7](../../labs/lab7/chart) в один каталог, например `~/hw8`. На ВМ задать `PUBLIC_IP`, `YC_REGISTRY_ID` и `IMAGE_SHA`. Для установки нужен коммит, для которого опубликованы все шесть образов.
+3. Выполнить следующие команды по SSH. Если ВМ не может загрузить Helm, можно заранее передать [архив Helm 4.3.3](https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz) и задать путь в `HELM_ARCHIVE`. В обоих случаях скрипт сверяет SHA-256 архива.
 
-При восстановлении стенда нужно обеспечить доступ к API K3s из GitHub Actions. Для скачивания образов кластеру потребуется отдельный доступ к реестру на чтение. Пароли БД, RabbitMQ и ключи приложения остаются в Kubernetes Secret `recipehub-runtime`, который создаётся при подготовке стенда. Значения секретов в репозиторий не добавляются.
+```bash
+cd ~/hw8
+bash cloud/bootstrap.sh "$PUBLIC_IP" "$YC_REGISTRY_ID"
+bash cloud/baseline.sh chart "$YC_REGISTRY_ID" "$IMAGE_SHA"
+```
+
+[Провайдер учётных данных kubelet](cloud/yc-pull.py) запрашивает временный IAM-токен у сервиса метаданных ВМ для загрузки образов из своего реестра. [Сетевая политика](cloud/namespace.yaml) ограничивает доступ подов приложения к этому сервису. Постоянный ключ реестра на ВМ не хранится.
+
+[baseline.sh](cloud/baseline.sh) создаёт Secret `recipehub-runtime` при его отсутствии. Пароли БД, RabbitMQ и ключи приложения генерируются на ВМ. K3s шифрует секреты при хранении. Helm 4.3.3 создаёт релиз `recipehub` только при первой установке. Повторный запуск показывает состояние существующего релиза без обновления. Удалять Secret при сохранённых томах нельзя, иначе новые пароли разойдутся с паролями в БД и брокере.
+
+Для первого релиза использован общий тег `c2c58485f6f482c56042a110fa36e12d12893cf9` из [сборки этапа 5](https://github.com/wurlinney/ITMO-ACS-Backend-2026-A/actions/runs/49637025645). В [журнале проверки](evidence/cloud-stage6.txt) записаны фактические digest запущенных контейнеров, состояние томов и результаты проверки прав от имени роли GitHub на узле.
+
+### Доступ GitHub к Kubernetes
+
+В окружении GitHub `recipehub-cloud` для проверки стенда используются следующие переменные.
+
+| Имя | Значение |
+| --- | --- |
+| `KUBE_SERVER` | `https://<публичный IPv4>:6443` |
+| `KUBE_CA_B64` | Публичный сертификат CA сервера в Base64. На ВМ его выдаёт `sudo base64 -w0 /var/lib/rancher/k3s/server/tls/server-ca.crt` |
+| `KUBE_NAMESPACE` | `recipehub-hw8` |
+| `HELM_RELEASE` | `recipehub` |
+| `APP_BASE_URL` | `http://<публичный IPv4>` для учебных проверок без личных данных |
+
+При смене динамического IP нужно обновить адрес в `tls-san` конфигурации K3s, перезапустить K3s, проверить сертификат и обновить `KUBE_SERVER` и `APP_BASE_URL`. Срок действия сертификата и адрес узла проверяются при подключении.
+
+Задание `verify-cluster` запускается после успешных тестов и публикации. Если сборка и публикация пропущены из-за пустого списка изменений, проверка выполняется после интеграционных тестов. [github_oidc.py](cloud/github_oidc.py) создаёт временную конфигурацию с клиентским плагином для получения OIDC-токена. У API K3s отдельная аудитория `recipehub-hw8-k3s`. Он проверяет издателя, репозиторий и ветку `refs/heads/hw8`. RoleBinding привязан к субъекту окружения `recipehub-cloud`.
+
+[Роль релиза](cloud/namespace.yaml) разрешает управлять ресурсами чарта в namespace приложения. История Helm хранится в ConfigMap через `HELM_DRIVER=configmap`. В values и манифестах допускаются только ссылки на секреты. Изменение Deployment позволяет запустить код с доступом к данным приложения, поэтому ветку и окружение следует доверять только сопровождающим стенд.
+
+[verify.sh](cloud/verify.sh) проверяет разрешения через `kubectl auth can-i`, статус Helm, готовность шести Deployment, двух StatefulSet и ответы Gateway. Проверка не применяет манифесты и не меняет ревизию Helm.
+
+## Следующий этап
+
+Для выборочного обновления нужно добавить в Helm-чарт поддержку адресов из `images.json` и объединять их с версиями остальных компонентов последнего успешного релиза. Этот релиз должен стать базой сравнения, чтобы не потерять изменения из неудачных запусков.

@@ -267,3 +267,39 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           overwrite: true
+
+  verify-cluster:
+    name: Verify the K3s environment and namespace permissions
+    needs: [integration, publish]
+    if: >-
+      ${{ !cancelled() && needs.integration.result == 'success' &&
+          (needs.publish.result == 'success' || needs.publish.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: recipehub-cloud
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+
+      - name: Check GitHub OIDC, RBAC, Helm and the public Gateway
+        shell: bash
+        env:
+          KUBECONFIG: ${{ runner.temp }}/recipehub.kubeconfig
+          KUBE_SERVER: ${{ vars.KUBE_SERVER }}
+          KUBE_CA_B64: ${{ vars.KUBE_CA_B64 }}
+          KUBE_NAMESPACE: ${{ vars.KUBE_NAMESPACE }}
+          HELM_DRIVER: configmap
+          HELM_RELEASE: ${{ vars.HELM_RELEASE }}
+          APP_BASE_URL: ${{ vars.APP_BASE_URL }}
+        run: |
+          trap 'rm -f -- "$KUBECONFIG"' EXIT
+          python3 "$HW8_DIR/cloud/github_oidc.py"
+          bash "$HW8_DIR/cloud/verify.sh"
