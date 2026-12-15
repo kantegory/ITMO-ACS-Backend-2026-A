@@ -1,0 +1,1649 @@
+openapi: 3.0.3
+info:
+  title: UnhappyJob API Gateway
+  version: 1.0.2
+  description: >
+    Публичное REST API микросервисной платформы поиска работы UnhappyJob,
+    доступное через API Gateway (`/health` и `/v1/*`).
+    Аутентификация выполняется по JWT Bearer токену.
+  contact:
+    name: Artem Gordeev
+    url: https://unhappyjob.gortem.ru
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: https://unhappyjob.gortem.ru
+    description: Production server (k3s)
+  - url: http://localhost:8080
+    description: Local development server (Docker Compose)
+
+tags:
+  - name: Health
+    description: Проверка работоспособности API Gateway
+  - name: Auth
+    description: Регистрация, аутентификация и управление паролем
+  - name: Profile
+    description: Профили соискателей и работодателей
+  - name: Companies
+    description: Управление карточками компаний
+  - name: Dictionaries
+    description: Справочные данные платформы
+  - name: Resumes
+    description: Управление резюме соискателей
+  - name: Jobs
+    description: Поиск и управление вакансиями
+  - name: Applications
+    description: Отклики на вакансии и смена их статусов
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Проверка состояния API Gateway
+      operationId: getHealth
+      security: []
+      responses:
+        '200':
+          description: Сервис работает
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  # ================= AUTH =================
+  /v1/auth/register:
+    post:
+      tags: [Auth]
+      summary: Регистрация нового пользователя
+      operationId: registerUser
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Пользователь зарегистрирован
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Вход в систему
+      operationId: loginUser
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Успешная аутентификация
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Выход из системы
+      operationId: logoutUser
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Успешный выход (клиент удаляет токен локально)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Успешный выход (токен должен быть инвалидирован на стороне клиента)
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/auth/me:
+    get:
+      tags: [Auth]
+      summary: Получить данные текущего пользователя
+      operationId: getCurrentUser
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Данные текущего пользователя
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CurrentUserResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/auth/change-password:
+    post:
+      tags: [Auth]
+      summary: Изменение пароля текущего пользователя
+      operationId: changePassword
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+      responses:
+        '200':
+          description: Пароль успешно изменен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Пароль успешно изменен
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ================= PROFILE =================
+  /v1/profile/job-seeker:
+    get:
+      tags: [Profile]
+      summary: Получить профиль соискателя
+      operationId: getJobSeekerProfile
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Профиль соискателя
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobSeekerProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Profile]
+      summary: Создать или обновить профиль соискателя
+      operationId: createJobSeekerProfile
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JobSeekerProfileRequest'
+      responses:
+        '200':
+          description: Профиль обновлен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Профиль успешно обновлен
+        '201':
+          description: Профиль создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Профиль успешно создан
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      tags: [Profile]
+      summary: Обновить (или создать) профиль соискателя
+      operationId: updateJobSeekerProfile
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JobSeekerProfileRequest'
+      responses:
+        '200':
+          description: Профиль обновлен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Профиль успешно обновлен
+        '201':
+          description: Профиль создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Профиль успешно создан
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/profile/employer:
+    get:
+      tags: [Profile]
+      summary: Получить профиль работодателя
+      operationId: getEmployerProfile
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Профиль работодателя
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployerProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Profile]
+      summary: Создать или обновить профиль работодателя
+      operationId: createEmployerProfile
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmployerProfileRequest'
+      responses:
+        '200':
+          description: Профиль обновлен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Профиль успешно обновлен
+        '201':
+          description: Профиль создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Профиль успешно создан
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      tags: [Profile]
+      summary: Обновить (или создать) профиль работодателя
+      operationId: updateEmployerProfile
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmployerProfileRequest'
+      responses:
+        '200':
+          description: Профиль обновлен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Профиль успешно обновлен
+        '201':
+          description: Профиль создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Профиль успешно создан
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ================= COMPANIES =================
+  /v1/companies:
+    post:
+      tags: [Companies]
+      summary: Создать компанию и привязать к работодателю
+      operationId: createCompany
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompanyRequest'
+      responses:
+        '201':
+          description: Компания создана
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/companies/{id}:
+    get:
+      tags: [Companies]
+      summary: Получить карточку компании по ID
+      operationId: getCompanyById
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID компании
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Данные компании
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Companies]
+      summary: Обновить данные компании
+      operationId: updateCompany
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID компании
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompanyRequest'
+      responses:
+        '200':
+          description: Компания обновлена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Компания успешно обновлена
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ================= DICTIONARIES =================
+  /v1/industries:
+    get:
+      tags: [Dictionaries]
+      summary: Получить справочник отраслей
+      operationId: listIndustries
+      security: []
+      responses:
+        '200':
+          description: Список отраслей
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Industry'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ================= RESUMES =================
+  /v1/resumes:
+    get:
+      tags: [Resumes]
+      summary: Получить список резюме текущего соискателя
+      operationId: listMyResumes
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Список резюме соискателя
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Resume'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [Resumes]
+      summary: Создать резюме
+      operationId: createResume
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResumeRequest'
+      responses:
+        '201':
+          description: Резюме создано
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateResourceResponse'
+              example:
+                message: Резюме успешно создано
+                id: 8d2f4e90-7c1b-4d4e-9b7a-1234567890ab
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/resumes/{id}:
+    get:
+      tags: [Resumes]
+      summary: Получить резюме по ID
+      operationId: getResumeById
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID резюме
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Данные резюме
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Resume'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Resumes]
+      summary: Обновить резюме
+      operationId: updateResume
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID резюме
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResumeRequest'
+      responses:
+        '200':
+          description: Резюме обновлено
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Resume updated successfully
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      tags: [Resumes]
+      summary: Удалить резюме
+      operationId: deleteResume
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID резюме
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Резюме удалено
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ================= JOBS =================
+  /v1/jobs:
+    get:
+      tags: [Jobs]
+      summary: Поиск активных вакансий
+      operationId: searchJobs
+      security: []
+      parameters:
+        - name: query
+          in: query
+          description: Поиск по подстроке в заголовке и описании (ILIKE)
+          schema:
+            type: string
+          example: Golang
+        - name: industry_id
+          in: query
+          description: Фильтр по ID отрасли
+          schema:
+            type: integer
+          example: 1
+        - name: salary_expected
+          in: query
+          description: Ожидаемая зарплата (salary_min <= X AND (salary_max >= X OR salary_max = 0))
+          schema:
+            type: number
+            format: double
+          example: 180000
+        - name: experience
+          in: query
+          description: Фильтр по требуемому опыту
+          schema:
+            $ref: '#/components/schemas/ExperienceLevel'
+      responses:
+        '200':
+          description: Список активных вакансий
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Job'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [Jobs]
+      summary: Создать вакансию
+      operationId: createJob
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JobRequest'
+      responses:
+        '201':
+          description: Вакансия создана
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateResourceResponse'
+              example:
+                message: Вакансия успешно создана
+                id: 5f2a9c4e-2b8d-4e9a-b7c2-112233445566
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/jobs/{id}:
+    get:
+      tags: [Jobs]
+      summary: Получить детали вакансии по ID
+      operationId: getJobById
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID вакансии
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Детали вакансии
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Jobs]
+      summary: Обновить вакансию
+      operationId: updateJob
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID вакансии
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JobRequest'
+      responses:
+        '200':
+          description: Вакансия обновлена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Вакансия успешно обновлена
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      tags: [Jobs]
+      summary: Архивировать вакансию
+      operationId: deleteJob
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID вакансии
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Вакансия переведена в статус archived
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ================= APPLICATIONS =================
+  /v1/jobs/{id}/applications:
+    get:
+      tags: [Applications]
+      summary: Просмотр откликов на вакансию работодателем
+      operationId: listJobApplications
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID вакансии
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          description: Фильтрация откликов по статусу
+          schema:
+            $ref: '#/components/schemas/ApplicationStatus'
+      responses:
+        '200':
+          description: Список откликов на вакансию
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/JobApplication'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/jobs/{id}/apply:
+    post:
+      tags: [Applications]
+      summary: Откликнуться на вакансию
+      operationId: applyToJob
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID вакансии
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApplyRequest'
+      responses:
+        '201':
+          description: Отклик успешно создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateResourceResponse'
+              example:
+                message: Успешно откликнулись
+                id: 9b4e3d2c-1a0f-4e8d-8c7b-667788990011
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /v1/applications/me:
+    get:
+      tags: [Applications]
+      summary: Получить список откликов текущего соискателя
+      operationId: listMyApplications
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Список откликов соискателя (с деталями вакансий)
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/JobApplication'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/applications/{id}:
+    delete:
+      tags: [Applications]
+      summary: Отозвать (удалить) собственный отклик
+      operationId: deleteApplication
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID отклика
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Отклик удален
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /v1/applications/{id}/status:
+    patch:
+      tags: [Applications]
+      summary: Изменить статус отклика на вакансию
+      operationId: updateApplicationStatus
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: UUID отклика
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StatusUpdateRequest'
+      responses:
+        '200':
+          description: Статус отклика обновлен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                message: Статус успешно обновлен
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status, version]
+      properties:
+        status:
+          type: string
+          example: ok
+        version:
+          type: string
+          example: 1.0.2
+
+    MessageResponse:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+          example: Операция выполнена успешно
+
+    CreateResourceResponse:
+      type: object
+      required: [message, id]
+      properties:
+        message:
+          type: string
+          example: Ресурс успешно создан
+        id:
+          type: string
+          format: uuid
+          example: 8d2f4e90-7c1b-4d4e-9b7a-1234567890ab
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          example: Неверные параметры запроса
+        message:
+          type: string
+          example: Дополнительная информация об ошибке
+
+    UserRole:
+      type: string
+      enum: [job_seeker, employer, admin]
+      example: job_seeker
+
+    RegisterRequest:
+      type: object
+      required: [email, password, role]
+      properties:
+        email:
+          type: string
+          format: email
+          example: ivan.petrov@example.com
+        password:
+          type: string
+          minLength: 8
+          example: StrongPass123!
+        role:
+          type: string
+          enum: [job_seeker, employer]
+          example: job_seeker
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: ivan.petrov@example.com
+        password:
+          type: string
+          example: StrongPass123!
+
+    AuthResponse:
+      type: object
+      required: [access_token, token_type, role, user_id]
+      properties:
+        access_token:
+          type: string
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX2lkIjoiM2Y3YjFhOGMtOWQyZS00MWI1LThjM2EtNjU0NzhmOWEwMWIyIiwiZW1haWwiOiJpdmFuLnBldHJvdkBleGFtcGxlLmNvbSIsInJvbGUiOiJqb2Jfc2Vla2VyIn0.signature
+        token_type:
+          type: string
+          example: Bearer
+        role:
+          $ref: '#/components/schemas/UserRole'
+        user_id:
+          type: string
+          format: uuid
+          example: 3f7b1a8c-9d2e-41b5-8c3a-65478f9a01b2
+
+    CurrentUserResponse:
+      type: object
+      required: [id, email, role]
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 3f7b1a8c-9d2e-41b5-8c3a-65478f9a01b2
+        email:
+          type: string
+          format: email
+          example: ivan.petrov@example.com
+        role:
+          $ref: '#/components/schemas/UserRole'
+
+    ChangePasswordRequest:
+      type: object
+      required: [old_password, new_password]
+      properties:
+        old_password:
+          type: string
+          example: StrongPass123!
+        new_password:
+          type: string
+          minLength: 8
+          example: NewStrongPass456!
+
+    JobSeekerProfileRequest:
+      type: object
+      required: [first_name, last_name]
+      properties:
+        first_name:
+          type: string
+          example: Иван
+        last_name:
+          type: string
+          example: Петров
+        phone:
+          type: string
+          example: '+79991234567'
+
+    JobSeekerProfile:
+      type: object
+      required: [first_name, last_name, phone]
+      properties:
+        first_name:
+          type: string
+          example: Иван
+        last_name:
+          type: string
+          example: Петров
+        phone:
+          type: string
+          example: '+79991234567'
+
+    EmployerProfileRequest:
+      type: object
+      required: [first_name, last_name]
+      properties:
+        first_name:
+          type: string
+          example: Анна
+        last_name:
+          type: string
+          example: Смирнова
+        position:
+          type: string
+          example: Tech Lead
+
+    EmployerProfile:
+      type: object
+      required: [first_name, last_name, position, company_id]
+      properties:
+        first_name:
+          type: string
+          example: Анна
+        last_name:
+          type: string
+          example: Смирнова
+        position:
+          type: string
+          example: Tech Lead
+        company_id:
+          type: string
+          format: uuid
+          nullable: true
+          example: 1a2b3c4d-5e6f-4789-a012-3456789abcde
+
+    CompanyRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          example: ООО «Облачные Технологии»
+        description:
+          type: string
+          example: Разработка распределенных высоконагруженных систем на Go
+        website:
+          type: string
+          example: https://cloudtech.example.ru
+
+    CompanyResponse:
+      type: object
+      required: [id, name, description, website, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 1a2b3c4d-5e6f-4789-a012-3456789abcde
+        name:
+          type: string
+          example: ООО «Облачные Технологии»
+        description:
+          type: string
+          example: Разработка распределенных высоконагруженных систем на Go
+        website:
+          type: string
+          example: https://cloudtech.example.ru
+        created_at:
+          type: string
+          format: date-time
+          example: '2026-04-01T10:15:30Z'
+
+    Industry:
+      type: object
+      description: Справочная запись отрасли (GORM модель без json-тегов, поля в PascalCase)
+      required: [ID, Name]
+      properties:
+        ID:
+          type: integer
+          example: 1
+        Name:
+          type: string
+          example: Информационные технологии
+
+    SkillRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          example: Go
+
+    EducationRequest:
+      type: object
+      required: [institution, degree, start_date]
+      properties:
+        institution:
+          type: string
+          example: Университет ИТМО
+        degree:
+          type: string
+          example: Бакалавр, Прикладная информатика
+        start_date:
+          type: string
+          format: date-time
+          example: '2022-09-01T00:00:00Z'
+        end_date:
+          type: string
+          format: date-time
+          nullable: true
+          example: '2026-06-30T00:00:00Z'
+
+    ExperienceRequest:
+      type: object
+      required: [company_name, position, start_date]
+      properties:
+        company_name:
+          type: string
+          example: VK Tech
+        position:
+          type: string
+          example: Backend Go Developer
+        description:
+          type: string
+          example: Разработка микросервисов на Go, PostgreSQL и Kafka
+        start_date:
+          type: string
+          format: date-time
+          example: '2024-06-01T00:00:00Z'
+        end_date:
+          type: string
+          format: date-time
+          nullable: true
+          example: null
+
+    ResumeRequest:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+          example: Senior Go Backend Engineer
+        summary:
+          type: string
+          example: Опыт проектирования микросервисных систем на Go, Kafka и Kubernetes
+        salary_expectation:
+          type: number
+          format: double
+          example: 250000
+        is_active:
+          type: boolean
+          default: true
+          example: true
+        skills:
+          type: array
+          items:
+            $ref: '#/components/schemas/SkillRequest'
+        educations:
+          type: array
+          items:
+            $ref: '#/components/schemas/EducationRequest'
+        experiences:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExperienceRequest'
+
+    Skill:
+      type: object
+      description: Модель навыка (GORM модель без json-тегов)
+      required: [ID, ResumeID, Name]
+      properties:
+        ID:
+          type: string
+          format: uuid
+          example: 4a1b2c3d-1111-4222-8333-444455556666
+        ResumeID:
+          type: string
+          format: uuid
+          example: 8d2f4e90-7c1b-4d4e-9b7a-1234567890ab
+        Name:
+          type: string
+          example: Go
+
+    Education:
+      type: object
+      description: Модель образования (GORM модель без json-тегов)
+      required: [ID, ResumeID, Institution, Degree, StartDate]
+      properties:
+        ID:
+          type: string
+          format: uuid
+          example: 5b2c3d4e-1111-4222-8333-444455556666
+        ResumeID:
+          type: string
+          format: uuid
+          example: 8d2f4e90-7c1b-4d4e-9b7a-1234567890ab
+        Institution:
+          type: string
+          example: Университет ИТМО
+        Degree:
+          type: string
+          example: Бакалавр, Прикладная информатика
+        StartDate:
+          type: string
+          format: date-time
+          example: '2022-09-01T00:00:00Z'
+        EndDate:
+          type: string
+          format: date-time
+          nullable: true
+          example: '2026-06-30T00:00:00Z'
+
+    Experience:
+      type: object
+      description: Модель опыта работы (GORM модель без json-тегов)
+      required: [ID, ResumeID, CompanyName, Position, StartDate]
+      properties:
+        ID:
+          type: string
+          format: uuid
+          example: 6c3d4e5f-1111-4222-8333-444455556666
+        ResumeID:
+          type: string
+          format: uuid
+          example: 8d2f4e90-7c1b-4d4e-9b7a-1234567890ab
+        CompanyName:
+          type: string
+          example: VK Tech
+        Position:
+          type: string
+          example: Backend Go Developer
+        Description:
+          type: string
+          example: Разработка микросервисов на Go, PostgreSQL и Kafka
+        StartDate:
+          type: string
+          format: date-time
+          example: '2024-06-01T00:00:00Z'
+        EndDate:
+          type: string
+          format: date-time
+          nullable: true
+          example: null
+
+    Resume:
+      type: object
+      description: Модель резюме (GORM модель без json-тегов, сериализуется в PascalCase)
+      required: [ID, JobSeekerID, Title, IsActive, CreatedAt, UpdatedAt]
+      properties:
+        ID:
+          type: string
+          format: uuid
+          example: 8d2f4e90-7c1b-4d4e-9b7a-1234567890ab
+        JobSeekerID:
+          type: string
+          format: uuid
+          example: 3f7b1a8c-9d2e-41b5-8c3a-65478f9a01b2
+        Title:
+          type: string
+          example: Senior Go Backend Engineer
+        Summary:
+          type: string
+          example: Опыт проектирования микросервисных систем на Go, Kafka и Kubernetes
+        SalaryExpectation:
+          type: number
+          format: double
+          example: 250000
+        IsActive:
+          type: boolean
+          example: true
+        CreatedAt:
+          type: string
+          format: date-time
+          example: '2026-04-01T11:00:00Z'
+        UpdatedAt:
+          type: string
+          format: date-time
+          example: '2026-04-01T11:00:00Z'
+        Skills:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/Skill'
+        Educations:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/Education'
+        Experiences:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/Experience'
+
+    ExperienceLevel:
+      type: string
+      enum: [no_experience, between_1_and_3, between_3_and_6, more_than_6]
+      example: between_1_and_3
+
+    JobStatus:
+      type: string
+      enum: [draft, active, closed, archived]
+      example: active
+
+    ApplicationStatus:
+      type: string
+      enum: [sent, viewed, rejected, interview, hired]
+      example: sent
+
+    JobRequest:
+      type: object
+      required: [title, description, requirements, industry_id, experience, status]
+      properties:
+        title:
+          type: string
+          example: Go Backend Developer
+        description:
+          type: string
+          example: Разработка и поддержка микросервисной платформы поиска работы
+        requirements:
+          type: string
+          example: Go 1.22+, PostgreSQL, Docker, опыт с Kafka от 1 года
+        industry_id:
+          type: integer
+          example: 1
+        salary_min:
+          type: number
+          format: double
+          example: 150000
+        salary_max:
+          type: number
+          format: double
+          example: 250000
+        experience:
+          $ref: '#/components/schemas/ExperienceLevel'
+        status:
+          $ref: '#/components/schemas/JobStatus'
+
+    Job:
+      type: object
+      description: Модель вакансии (GORM модель без json-тегов, сериализуется в PascalCase)
+      required:
+        - ID
+        - EmployerID
+        - CompanyID
+        - IndustryID
+        - Title
+        - Description
+        - Requirements
+        - Currency
+        - Experience
+        - Status
+        - CreatedAt
+        - UpdatedAt
+      properties:
+        ID:
+          type: string
+          format: uuid
+          example: 5f2a9c4e-2b8d-4e9a-b7c2-112233445566
+        EmployerID:
+          type: string
+          format: uuid
+          example: 7e8f9a0b-1c2d-4e3f-9a0b-112233445566
+        CompanyID:
+          type: string
+          format: uuid
+          example: 1a2b3c4d-5e6f-4789-a012-3456789abcde
+        IndustryID:
+          type: integer
+          example: 1
+        Title:
+          type: string
+          example: Go Backend Developer
+        Description:
+          type: string
+          example: Разработка и поддержка микросервисной платформы поиска работы
+        Requirements:
+          type: string
+          example: Go 1.22+, PostgreSQL, Docker, опыт с Kafka от 1 года
+        SalaryMin:
+          type: number
+          format: double
+          example: 150000
+        SalaryMax:
+          type: number
+          format: double
+          example: 250000
+        Currency:
+          type: string
+          example: RUB
+        Experience:
+          $ref: '#/components/schemas/ExperienceLevel'
+        Status:
+          $ref: '#/components/schemas/JobStatus'
+        CreatedAt:
+          type: string
+          format: date-time
+          example: '2026-04-01T12:00:00Z'
+        UpdatedAt:
+          type: string
+          format: date-time
+          example: '2026-04-01T12:00:00Z'
+        Industry:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/Industry'
+        Applications:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/JobApplication'
+
+    ApplyRequest:
+      type: object
+      required: [resume_id]
+      properties:
+        resume_id:
+          type: string
+          format: uuid
+          example: 8d2f4e90-7c1b-4d4e-9b7a-1234567890ab
+        cover_letter:
+          type: string
+          example: Здравствуйте! Имею 3 года коммерческого опыта разработки на Go.
+
+    StatusUpdateRequest:
+      type: object
+      required: [status]
+      properties:
+        status:
+          $ref: '#/components/schemas/ApplicationStatus'
+
+    JobApplication:
+      type: object
+      description: Модель отклика (GORM модель без json-тегов, сериализуется в PascalCase)
+      required:
+        - ID
+        - JobID
+        - JobSeekerID
+        - ResumeID
+        - Status
+        - CreatedAt
+        - UpdatedAt
+      properties:
+        ID:
+          type: string
+          format: uuid
+          example: 9b4e3d2c-1a0f-4e8d-8c7b-667788990011
+        JobID:
+          type: string
+          format: uuid
+          example: 5f2a9c4e-2b8d-4e9a-b7c2-112233445566
+        JobSeekerID:
+          type: string
+          format: uuid
+          example: 3f7b1a8c-9d2e-41b5-8c3a-65478f9a01b2
+        ResumeID:
+          type: string
+          format: uuid
+          example: 8d2f4e90-7c1b-4d4e-9b7a-1234567890ab
+        CoverLetter:
+          type: string
+          example: Здравствуйте! Имею 3 года коммерческого опыта разработки на Go.
+        Status:
+          $ref: '#/components/schemas/ApplicationStatus'
+        CreatedAt:
+          type: string
+          format: date-time
+          example: '2026-04-01T12:30:00Z'
+        UpdatedAt:
+          type: string
+          format: date-time
+          example: '2026-04-01T12:30:00Z'
+        Job:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: '#/components/schemas/Job'
+
+  responses:
+    BadRequest:
+      description: Неверные параметры запроса
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: Неверные параметры запроса
+    Unauthorized:
+      description: Пользователь не авторизован или передан недействительный JWT токен
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: Неверный или просроченный токен
+    Forbidden:
+      description: Недостаточно прав для выполнения операции
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: 'Запрещено: недостаточно прав'
+    NotFound:
+      description: Запрошенный ресурс не найден
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: Ресурс не найден
+    Conflict:
+      description: Конфликт состояния (дубликат email или повторный отклик)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: Запись уже существует
+    InternalError:
+      description: Внутренняя ошибка сервера
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: Внутренняя ошибка сервера
