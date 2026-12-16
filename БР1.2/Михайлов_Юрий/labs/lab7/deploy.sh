@@ -11,6 +11,9 @@ ROLLOUT_TIMEOUT="600s"
 
 cd "$REPO_DIR"
 
+git fetch origin hw8
+git reset --hard origin/hw8
+
 # 0. Кластер: если нет — создаём, если есть но не отвечает — стартуем
 echo "===> [0/6] Проверяем кластер '$CLUSTER_NAME'"
 
