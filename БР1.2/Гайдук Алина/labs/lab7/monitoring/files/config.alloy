@@ -1,0 +1,47 @@
+discovery.kubernetes "recipehub" {
+  role = "pod"
+
+  namespaces {
+    own_namespace = true
+  }
+
+  selectors {
+    role  = "pod"
+    label = "app in (gateway,identity-service,catalog-service,recipe-service,blog-service,engagement-service,postgres,rabbitmq)"
+  }
+}
+
+discovery.relabel "recipehub" {
+  targets = discovery.kubernetes.recipehub.targets
+
+  rule {
+    target_label = "job"
+    replacement  = "kubernetes"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_label_app"]
+    target_label  = "service"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_name"]
+    target_label  = "pod"
+  }
+
+  rule {
+    source_labels = ["__meta_kubernetes_pod_container_name"]
+    target_label  = "container"
+  }
+}
+
+loki.source.kubernetes "recipehub" {
+  targets    = discovery.relabel.recipehub.output
+  forward_to = [loki.write.recipehub.receiver]
+}
+
+loki.write "recipehub" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

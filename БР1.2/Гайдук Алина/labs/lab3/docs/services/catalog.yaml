@@ -1,0 +1,148 @@
+openapi: 3.1.0
+info:
+  title: RecipeHub · Catalog Service
+  version: 1.0.0
+  description: Типы блюд, уровни сложности, теги и ингредиенты. Прямой адрес сервиса доступен в сети приложения.
+    Внутренние операции требуют X-Service-Token и не проходят через Gateway. Для публичных запросов в Swagger UI
+    выберите Gateway.
+servers:
+  - url: http://catalog-service:8080
+    description: Внутренняя сеть Docker Compose или Kubernetes
+  - url: http://localhost:8082
+    description: Запуск отдельного процесса Go
+tags:
+  - name: Catalog
+    description: Типы блюд, уровни сложности, теги и ингредиенты.
+  - name: Internal
+    description: Межсервисный HTTP API. Внешним клиентам недоступен.
+
+paths:
+  /healthz:
+    get:
+      tags: [Catalog]
+      operationId: checkCatalogHealth
+      summary: Проверить доступность catalog-service
+      description: Отвечает сам HTTP-сервер. Проверка не обращается к зависимостям.
+      security: []
+      responses:
+        '200':
+          description: Процесс отвечает.
+          content:
+            application/json:
+              schema:
+                $ref: ../openapi.yaml#/components/schemas/Health
+              example:
+                status: ok
+                service: catalog-service
+
+  /api/v1/dish-types:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1dish-types
+
+  /api/v1/difficulties:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1difficulties
+
+  /api/v1/tags:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1tags
+
+  /api/v1/ingredients:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1ingredients
+
+  /internal/v1/catalog/validate-ids:
+    post:
+      tags: [Internal]
+      operationId: validateCatalogIDs
+      summary: Проверить ссылки на справочники
+      security:
+        - ServiceToken: []
+      description: Списки неизвестных идентификаторов находятся в invalid. Если все значения найдены, valid=true
+        и invalid пуст.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CatalogIDs'
+            example:
+              dish_type_ids: [2]
+              ingredient_ids: [1, 9999]
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [valid, invalid]
+                properties:
+                  valid:
+                    type: boolean
+                  invalid:
+                    $ref: '#/components/schemas/CatalogIDs'
+              example:
+                valid: false
+                invalid:
+                  ingredient_ids: [9999]
+        '400':
+          $ref: ../openapi.yaml#/components/responses/BadRequest
+        '401':
+          $ref: '#/components/responses/ServiceUnauthorized'
+        '500':
+          $ref: ../openapi.yaml#/components/responses/InternalError
+
+components:
+  securitySchemes:
+    BearerAuth:
+      $ref: ../openapi.yaml#/components/securitySchemes/BearerAuth
+
+    ServiceToken:
+      type: apiKey
+      name: X-Service-Token
+      in: header
+      description: Служебное значение передаётся только внутри сети приложения.
+
+  responses:
+    ServiceUnauthorized:
+      description: Авторизация не пройдена.
+      content:
+        application/json:
+          schema:
+            $ref: ../openapi.yaml#/components/schemas/Error
+          example:
+            error:
+              code: UNAUTHORIZED
+              message: service token required
+
+  schemas:
+    CatalogIDs:
+      type: object
+      properties:
+        dish_type_ids:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            format: int64
+        difficulty_ids:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            format: int64
+        tag_ids:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            format: int64
+        ingredient_ids:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            format: int64
+        unit_ids:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            format: int64
