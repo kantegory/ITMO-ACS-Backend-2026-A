@@ -6,6 +6,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
 
+	"recipehub/docs"
 	"recipehub/internal/config"
 	"recipehub/internal/infrastructure/middleware"
 	"recipehub/internal/transport/http/response"
@@ -16,6 +17,7 @@ func NewRouter(cfg config.ServiceConfig) http.Handler {
 	router := chi.NewRouter()
 	router.Use(chimw.RequestID)
 	router.Use(middleware.Recovery)
+	docs.Mount(router)
 
 	identity := newReverseProxy("identity-service", cfg.IdentityURL)
 	catalog := newReverseProxy("catalog-service", cfg.CatalogURL)

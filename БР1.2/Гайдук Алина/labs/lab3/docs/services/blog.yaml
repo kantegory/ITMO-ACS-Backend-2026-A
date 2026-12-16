@@ -1,0 +1,138 @@
+openapi: 3.1.0
+info:
+  title: RecipeHub · Blog Service
+  version: 1.0.0
+  description: Публикации пользователей. Прямой адрес сервиса доступен в сети приложения. Внутренние операции требуют
+    X-Service-Token и не проходят через Gateway. Для публичных запросов в Swagger UI выберите Gateway.
+servers:
+  - url: http://blog-service:8080
+    description: Внутренняя сеть Docker Compose или Kubernetes
+  - url: http://localhost:8084
+    description: Запуск отдельного процесса Go
+tags:
+  - name: Blog
+    description: Публикации пользователей.
+  - name: Internal
+    description: Межсервисный HTTP API. Внешним клиентам недоступен.
+
+paths:
+  /healthz:
+    get:
+      tags: [Blog]
+      operationId: checkBlogHealth
+      summary: Проверить доступность blog-service
+      description: Отвечает сам HTTP-сервер. Проверка не обращается к зависимостям.
+      security: []
+      responses:
+        '200':
+          description: Процесс отвечает.
+          content:
+            application/json:
+              schema:
+                $ref: ../openapi.yaml#/components/schemas/Health
+              example:
+                status: ok
+                service: blog-service
+
+  /api/v1/posts:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1posts
+
+  /api/v1/users/{id}/posts:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1users~1{id}~1posts
+
+  /api/v1/posts/{id}:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1posts~1{id}
+
+  /internal/v1/posts/{id}/exists:
+    get:
+      tags: [Internal]
+      operationId: checkPostExists
+      summary: Проверить существование поста
+      security:
+        - ServiceToken: []
+      description: Если объект не найден, сервис возвращает 200 и exists=false.
+      parameters:
+        - $ref: ../openapi.yaml#/components/parameters/Id
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [exists]
+                properties:
+                  exists:
+                    type: boolean
+              example:
+                exists: true
+        '400':
+          $ref: ../openapi.yaml#/components/responses/BadId
+        '401':
+          $ref: '#/components/responses/ServiceUnauthorized'
+        '500':
+          $ref: ../openapi.yaml#/components/responses/InternalError
+
+  /internal/v1/posts/{id}/brief:
+    get:
+      tags: [Internal]
+      operationId: getPostBrief
+      summary: Получить карточку поста
+      security:
+        - ServiceToken: []
+      parameters:
+        - $ref: ../openapi.yaml#/components/parameters/Id
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, title, author_id]
+                properties:
+                  id:
+                    type: integer
+                    minimum: 1
+                    format: int64
+                  title:
+                    type: string
+                  author_id:
+                    type: integer
+                    minimum: 1
+                    format: int64
+              example:
+                id: 1
+                title: Как выбрать томаты
+                author_id: 1
+        '400':
+          $ref: ../openapi.yaml#/components/responses/BadId
+        '401':
+          $ref: '#/components/responses/ServiceUnauthorized'
+        '404':
+          $ref: ../openapi.yaml#/components/responses/NotFound
+        '500':
+          $ref: ../openapi.yaml#/components/responses/InternalError
+
+components:
+  securitySchemes:
+    BearerAuth:
+      $ref: ../openapi.yaml#/components/securitySchemes/BearerAuth
+
+    ServiceToken:
+      type: apiKey
+      name: X-Service-Token
+      in: header
+      description: Служебное значение передаётся только внутри сети приложения.
+
+  responses:
+    ServiceUnauthorized:
+      description: Авторизация не пройдена.
+      content:
+        application/json:
+          schema:
+            $ref: ../openapi.yaml#/components/schemas/Error
+          example:
+            error:
+              code: UNAUTHORIZED
+              message: service token required

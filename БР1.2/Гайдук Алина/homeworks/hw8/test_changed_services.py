@@ -40,6 +40,11 @@ class ServiceSelectionTest(unittest.TestCase):
             with self.subTest(file=file):
                 self.assertEqual(select_services(self.packages, [file]), sorted(self.packages))
 
+    def test_embedded_swagger_files_select_gateway(self):
+        for file in ("docs/index.html", "docs/services/recipe.yaml"):
+            with self.subTest(file=file):
+                self.assertEqual(select_services(self.packages, [file]), ["gateway"])
+
     def test_no_image_changes(self):
         files = ["internal/usecase/catalog/service_test.go", "docker-compose.yml", "README.md"]
         self.assertEqual(select_services(self.packages, files), [])

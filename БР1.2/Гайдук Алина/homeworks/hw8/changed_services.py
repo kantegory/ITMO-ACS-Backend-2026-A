@@ -56,7 +56,9 @@ def select_services(packages, files):
         if name in {"go.mod", "go.sum", ".dockerignore", "docs/openapi.yaml"}:
             return sorted(packages)
         path = PurePosixPath(name)
-        if path.suffix == ".go" and not name.endswith("_test.go"):
+        if name == "docs/index.html" or path.match("docs/services/*.yaml"):
+            selected.add("gateway")
+        elif path.suffix == ".go" and not name.endswith("_test.go"):
             selected.update(service for service, deps in packages.items() if str(path.parent) in deps)
         elif path.match("docker/*/Dockerfile") and path.parent.name in packages:
             selected.add(path.parent.name)

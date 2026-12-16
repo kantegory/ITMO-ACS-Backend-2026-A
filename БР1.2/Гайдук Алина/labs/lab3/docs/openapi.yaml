@@ -1,34 +1,1908 @@
-openapi: 3.0.3
+openapi: 3.1.0
 info:
   title: RecipeHub API
-  description: Сервис для обмена рецептами и кулинарных блогов
   version: 1.0.0
-
+  description: Публичный API сервиса рецептов и кулинарных блогов. Начните с **POST /api/v1/auth/register** или
+    **POST /api/v1/auth/login**. Введите значение `data.access_token` через **Authorize**. Запросы выполняются на
+    выбранном сервере и могут изменять данные.
 servers:
-  - url: /api/v1
-    description: Тот же хост, что у сервиса (удобно для Swagger UI на /swagger/)
-  - url: http://localhost:8080/api/v1
-    description: Явный URL для Postman и внешних клиентов
-
+  - url: /
+    description: Текущий Gateway, в том числе в облаке
+  - url: http://localhost:8080
+    description: Локальный Docker Compose
 tags:
-  - name: Auth
-    description: Аутентификация и регистрация
-  - name: Users
-    description: Управление профилями пользователей
-  - name: Recipes
-    description: CRUD рецептов
-  - name: Posts
-    description: CRUD постов (блог)
-  - name: Comments
-    description: Комментарии к рецептам и постам
-  - name: Likes
-    description: Лайки рецептов и постов
-  - name: Follows
-    description: Подписки на пользователей
-  - name: Saved Recipes
-    description: Сохранённые рецепты
-  - name: References
-    description: Справочники (типы блюд, сложность, теги, ингредиенты)
+  - name: Gateway
+    description: Проверка доступности HTTP-сервера.
+  - name: Identity
+    description: Регистрация, вход, профиль и подписки.
+  - name: Catalog
+    description: Типы блюд, уровни сложности, теги и ингредиенты.
+  - name: Recipe
+    description: Поиск, создание и редактирование рецептов.
+  - name: Blog
+    description: Публикации пользователей.
+  - name: Engagement
+    description: Комментарии, лайки и сохранённые рецепты.
+
+paths:
+  /healthz:
+    get:
+      tags: [Gateway]
+      operationId: checkGatewayHealth
+      summary: Проверить доступность Gateway
+      description: Отвечает сам HTTP-сервер. Проверка не обращается к зависимостям.
+      security: []
+      responses:
+        '200':
+          description: Процесс отвечает.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              example:
+                status: ok
+                service: gateway
+
+  /api/v1/auth/register:
+    post:
+      tags: [Identity]
+      operationId: registerUser
+      summary: Создать учётную запись
+      description: Для повторного запуска укажите новые email и username. Регистрация сразу выдаёт пару токенов.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            example:
+              email: alina@example.org
+              password: ExamplePass42!
+              username: alina_cooks
+              display_name: Алина
+      responses:
+        '201':
+          description: Пользователь зарегистрирован.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TokenPair'
+              example:
+                data:
+                  access_token: example-access-token
+                  refresh_token: example-refresh-token
+                  expires_in: 3600
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/auth/login:
+    post:
+      tags: [Identity]
+      operationId: login
+      summary: Войти по email и паролю
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              email: alina@example.org
+              password: ExamplePass42!
+      responses:
+        '200':
+          description: Выдана пара токенов.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TokenPair'
+              example:
+                data:
+                  access_token: example-access-token
+                  refresh_token: example-refresh-token
+                  expires_in: 3600
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/InvalidCredentials'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/auth/refresh:
+    post:
+      tags: [Identity]
+      operationId: refreshTokens
+      summary: Обновить пару токенов
+      description: Передайте последний data.refresh_token. После успешного обмена сохраните оба новых значения.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+            example:
+              refresh_token: example-refresh-token
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TokenPair'
+              example:
+                data:
+                  access_token: example-access-token
+                  refresh_token: example-refresh-token
+                  expires_in: 3600
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/InvalidCredentials'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/users/{id}:
+    get:
+      tags: [Identity]
+      operationId: getUser
+      summary: Получить профиль пользователя
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/UserProfile'
+              example:
+                data:
+                  id: 1
+                  username: alina_cooks
+                  display_name: Алина
+                  avatar_url: null
+                  email: alina@example.org
+                  bio: Сезонные рецепты
+                  followers_count: 2
+                  following_count: 4
+                  recipes_count: 1
+                  created_at: '2026-12-16T10:15:00Z'
+        '400':
+          $ref: '#/components/responses/BadId'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/users/me:
+    patch:
+      tags: [Identity]
+      operationId: updateMyProfile
+      summary: Изменить свой профиль
+      description: В ответе обновления счётчики равны нулю. Актуальные значения возвращает GET /api/v1/users/{id}.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+            example:
+              bio: Сезонные рецепты
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/UserProfile'
+              example:
+                data:
+                  id: 1
+                  username: alina_cooks
+                  display_name: Алина
+                  avatar_url: null
+                  email: alina@example.org
+                  bio: Сезонные рецепты
+                  followers_count: 0
+                  following_count: 0
+                  recipes_count: 0
+                  created_at: '2026-12-16T10:15:00Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/users/{id}/followers:
+    get:
+      tags: [Identity]
+      operationId: listFollowers
+      summary: Посмотреть подписчиков пользователя
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, pagination]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/FollowUser'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+              example:
+                data:
+                  - user:
+                      id: 1
+                      username: alina_cooks
+                      display_name: Алина
+                      avatar_url: null
+                    created_at: '2026-12-16T10:15:00Z'
+                pagination:
+                  total: 1
+                  limit: 20
+                  offset: 0
+        '400':
+          $ref: '#/components/responses/BadId'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/users/{id}/following:
+    get:
+      tags: [Identity]
+      operationId: listFollowing
+      summary: Посмотреть подписки пользователя
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, pagination]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/FollowUser'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+              example:
+                data:
+                  - user:
+                      id: 1
+                      username: alina_cooks
+                      display_name: Алина
+                      avatar_url: null
+                    created_at: '2026-12-16T10:15:00Z'
+                pagination:
+                  total: 1
+                  limit: 20
+                  offset: 0
+        '400':
+          $ref: '#/components/responses/BadId'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/users/{id}/follow:
+    post:
+      tags: [Identity]
+      operationId: followUser
+      summary: Подписаться на пользователя
+      description: Выберите другого пользователя. Подписка на себя возвращает 400, повторная подписка — 409.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '201':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Following'
+              example:
+                data:
+                  following: true
+        '400':
+          description: Некорректный ID или попытка подписаться на себя.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error:
+                  code: BAD_REQUEST
+                  message: cannot follow yourself
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    delete:
+      tags: [Identity]
+      operationId: unfollowUser
+      summary: Отменить подписку
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Following'
+              example:
+                data:
+                  following: false
+        '400':
+          $ref: '#/components/responses/BadId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/dish-types:
+    get:
+      tags: [Catalog]
+      operationId: listDishTypes
+      summary: Получить типы блюд
+      security: []
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Reference'
+              example:
+                data:
+                  - id: 1
+                    name: Soup
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    post:
+      tags: [Catalog]
+      operationId: createDishType
+      summary: Добавить тип блюда
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateReferenceRequest'
+            example:
+              name: Смузи
+      responses:
+        '201':
+          description: Запись добавлена в справочник.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Reference'
+              example:
+                data:
+                  id: 11
+                  name: Смузи
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/difficulties:
+    get:
+      tags: [Catalog]
+      operationId: listDifficulties
+      summary: Получить уровни сложности
+      security: []
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Reference'
+              example:
+                data:
+                  - id: 1
+                    name: Easy
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/tags:
+    get:
+      tags: [Catalog]
+      operationId: listTags
+      summary: Получить теги
+      security: []
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Reference'
+              example:
+                data:
+                  - id: 1
+                    name: vegetarian
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    post:
+      tags: [Catalog]
+      operationId: createTag
+      summary: Добавить тег
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateReferenceRequest'
+            example:
+              name: завтрак
+      responses:
+        '201':
+          description: Запись добавлена в справочник.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Reference'
+              example:
+                data:
+                  id: 11
+                  name: завтрак
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/ingredients:
+    get:
+      tags: [Catalog]
+      operationId: listIngredients
+      summary: Получить ингредиенты
+      description: Поиск по названию. Возвращает массив без pagination, параметр offset не применяется.
+      security: []
+      parameters:
+        - name: q
+          in: query
+          description: Подстрока в названии ингредиента.
+          required: false
+          schema:
+            type: string
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Reference'
+              example:
+                data:
+                  - id: 1
+                    name: Tomatoes
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    post:
+      tags: [Catalog]
+      operationId: createIngredient
+      summary: Добавить ингредиент
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateIngredientRequest'
+            example:
+              name: Базилик
+      responses:
+        '201':
+          description: Запись добавлена в справочник.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Reference'
+              example:
+                data:
+                  id: 11
+                  name: Базилик
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/recipes:
+    get:
+      tags: [Recipe]
+      operationId: listRecipes
+      summary: Получить рецепты
+      description: Сначала новые публикации. JWT добавляет личные отметки читателя. Счётчики лайков и комментариев
+        могут обновляться с задержкой.
+      security:
+        - BearerAuth: []
+        - {}
+      parameters:
+        - name: search
+          in: query
+          description: Часть названия без учёта регистра.
+          required: false
+          schema:
+            type: string
+        - name: dish_type_id
+          in: query
+          description: Тип блюда из справочника.
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            format: int64
+        - name: difficulty_id
+          in: query
+          description: Уровень сложности.
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            format: int64
+        - name: ingredient_ids
+          in: query
+          description: Все перечисленные ингредиенты должны присутствовать. Передайте ID через запятую, без пустых
+            элементов.
+          required: false
+          schema:
+            type: array
+            items:
+              type: integer
+              minimum: 1
+              format: int64
+          style: form
+          explode: false
+        - name: tag_ids
+          in: query
+          description: Все перечисленные теги должны присутствовать. Передайте ID через запятую, без пустых элементов.
+          required: false
+          schema:
+            type: array
+            items:
+              type: integer
+              minimum: 1
+              format: int64
+          style: form
+          explode: false
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, pagination]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RecipeListItem'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+              example:
+                data:
+                  - id: 1
+                    title: Салат из томатов
+                    description: Простой салат с оливковым маслом
+                    cover_image_url: null
+                    dish_type_id: 2
+                    difficulty_id: 1
+                    prep_time_minutes: 5
+                    cook_time_minutes: 0
+                    servings: 2
+                    tag_ids: [1, 2]
+                    author:
+                      id: 1
+                      username: alina_cooks
+                      display_name: Алина
+                      avatar_url: null
+                    likes_count: 0
+                    comments_count: 0
+                    created_at: '2026-12-16T10:15:00Z'
+                    updated_at: '2026-12-16T10:15:00Z'
+                pagination:
+                  total: 1
+                  limit: 20
+                  offset: 0
+        '400':
+          $ref: '#/components/responses/BadId'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    post:
+      tags: [Recipe]
+      operationId: createRecipe
+      summary: Создать рецепт
+      description: Сверьте ID ингредиентов, тегов, типа блюда и сложности с каталогом.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRecipeRequest'
+            example:
+              title: Салат из томатов
+              description: Простой салат с оливковым маслом
+              cover_image_url: null
+              dish_type_id: 2
+              difficulty_id: 1
+              prep_time_minutes: 5
+              cook_time_minutes: 0
+              servings: 2
+              tag_ids: [1, 2]
+              steps:
+                - step_number: 1
+                  description: Нарежьте томаты, добавьте масло и перемешайте.
+                  image_url: null
+              ingredients:
+                - ingredient_id: 1
+                  quantity: 3
+                  unit_id: 3
+                  note: спелые
+                - ingredient_id: 10
+                  quantity: 1
+                  unit_id: 4
+                  note: null
+      responses:
+        '201':
+          description: Публикация создана.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/RecipeFull'
+              example:
+                data:
+                  id: 1
+                  title: Салат из томатов
+                  description: Простой салат с оливковым маслом
+                  cover_image_url: null
+                  dish_type_id: 2
+                  difficulty_id: 1
+                  prep_time_minutes: 5
+                  cook_time_minutes: 0
+                  servings: 2
+                  tag_ids: [1, 2]
+                  author:
+                    id: 1
+                    username: alina_cooks
+                    display_name: Алина
+                    avatar_url: null
+                  likes_count: 0
+                  comments_count: 0
+                  created_at: '2026-12-16T10:15:00Z'
+                  updated_at: '2026-12-16T10:15:00Z'
+                  steps:
+                    - id: 1
+                      step_number: 1
+                      description: Нарежьте томаты, добавьте масло и перемешайте.
+                      image_url: null
+                  ingredients:
+                    - id: 1
+                      ingredient_id: 1
+                      quantity: 3
+                      unit_id: 3
+                      note: спелые
+                    - id: 2
+                      ingredient_id: 10
+                      quantity: 1
+                      unit_id: 4
+                      note: null
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/users/{id}/recipes:
+    get:
+      tags: [Recipe]
+      operationId: listAuthorRecipes
+      summary: Получить рецепты автора
+      description: Сначала новые публикации. JWT добавляет личные отметки читателя. Счётчики лайков и комментариев
+        могут обновляться с задержкой.
+      security:
+        - BearerAuth: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, pagination]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RecipeListItem'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+              example:
+                data:
+                  - id: 1
+                    title: Салат из томатов
+                    description: Простой салат с оливковым маслом
+                    cover_image_url: null
+                    dish_type_id: 2
+                    difficulty_id: 1
+                    prep_time_minutes: 5
+                    cook_time_minutes: 0
+                    servings: 2
+                    tag_ids: [1, 2]
+                    author:
+                      id: 1
+                      username: alina_cooks
+                      display_name: Алина
+                      avatar_url: null
+                    likes_count: 0
+                    comments_count: 0
+                    created_at: '2026-12-16T10:15:00Z'
+                    updated_at: '2026-12-16T10:15:00Z'
+                pagination:
+                  total: 1
+                  limit: 20
+                  offset: 0
+        '400':
+          $ref: '#/components/responses/BadId'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/recipes/{id}:
+    get:
+      tags: [Recipe]
+      operationId: getRecipe
+      summary: Получить рецепт по ID
+      description: С токеном доступны личные отметки. После лайка или комментария обновление счётчиков через RabbitMQ
+        может занять несколько секунд.
+      security:
+        - BearerAuth: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/RecipeFull'
+              example:
+                data:
+                  id: 1
+                  title: Салат из томатов
+                  description: Простой салат с оливковым маслом
+                  cover_image_url: null
+                  dish_type_id: 2
+                  difficulty_id: 1
+                  prep_time_minutes: 5
+                  cook_time_minutes: 0
+                  servings: 2
+                  tag_ids: [1, 2]
+                  author:
+                    id: 1
+                    username: alina_cooks
+                    display_name: Алина
+                    avatar_url: null
+                  likes_count: 0
+                  comments_count: 0
+                  created_at: '2026-12-16T10:15:00Z'
+                  updated_at: '2026-12-16T10:15:00Z'
+                  steps:
+                    - id: 1
+                      step_number: 1
+                      description: Нарежьте томаты, добавьте масло и перемешайте.
+                      image_url: null
+                  ingredients:
+                    - id: 1
+                      ingredient_id: 1
+                      quantity: 3
+                      unit_id: 3
+                      note: спелые
+                    - id: 2
+                      ingredient_id: 10
+                      quantity: 1
+                      unit_id: 4
+                      note: null
+        '400':
+          $ref: '#/components/responses/BadId'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    patch:
+      tags: [Recipe]
+      operationId: updateRecipe
+      summary: Изменить рецепт
+      description: '**Только для автора.** При пропуске steps или ingredients текущая версия очищает соответствующий
+        список. Чтобы сохранить данные, сначала получите рецепт и передайте оба массива целиком. Пример заменяет
+        их тестовыми значениями.'
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateRecipeRequest'
+            example:
+              steps:
+                - step_number: 1
+                  description: Нарежьте томаты, добавьте масло и перемешайте.
+                  image_url: null
+              ingredients:
+                - ingredient_id: 1
+                  quantity: 3
+                  unit_id: 3
+                  note: спелые
+                - ingredient_id: 10
+                  quantity: 1
+                  unit_id: 4
+                  note: null
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/RecipeFull'
+              example:
+                data:
+                  id: 1
+                  title: Салат из томатов
+                  description: Простой салат с оливковым маслом
+                  cover_image_url: null
+                  dish_type_id: 2
+                  difficulty_id: 1
+                  prep_time_minutes: 5
+                  cook_time_minutes: 0
+                  servings: 2
+                  tag_ids: [1, 2]
+                  author:
+                    id: 1
+                    username: alina_cooks
+                    display_name: Алина
+                    avatar_url: null
+                  likes_count: 0
+                  comments_count: 0
+                  created_at: '2026-12-16T10:15:00Z'
+                  updated_at: '2026-12-16T10:15:00Z'
+                  steps:
+                    - id: 1
+                      step_number: 1
+                      description: Нарежьте томаты, добавьте масло и перемешайте.
+                      image_url: null
+                  ingredients:
+                    - id: 1
+                      ingredient_id: 1
+                      quantity: 3
+                      unit_id: 3
+                      note: спелые
+                    - id: 2
+                      ingredient_id: 10
+                      quantity: 1
+                      unit_id: 4
+                      note: null
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    delete:
+      tags: [Recipe]
+      operationId: deleteRecipe
+      summary: Удалить рецепт
+      description: Удаление доступно только автору рецепта.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204':
+          description: Объект удалён. Тело ответа отсутствует.
+        '400':
+          $ref: '#/components/responses/BadId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/posts:
+    get:
+      tags: [Blog]
+      operationId: listPosts
+      summary: Получить посты
+      description: Сначала новые публикации. JWT добавляет личные отметки читателя. Счётчики лайков и комментариев
+        могут обновляться с задержкой.
+      security:
+        - BearerAuth: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, pagination]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PostListItem'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+              example:
+                data:
+                  - id: 1
+                    title: Как выбрать томаты
+                    content: Для салата выбираю плотные спелые томаты.
+                    cover_image_url: null
+                    author:
+                      id: 1
+                      username: alina_cooks
+                      display_name: Алина
+                      avatar_url: null
+                    likes_count: 0
+                    comments_count: 0
+                    is_liked: false
+                    created_at: '2026-12-16T10:15:00Z'
+                pagination:
+                  total: 1
+                  limit: 20
+                  offset: 0
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    post:
+      tags: [Blog]
+      operationId: createPost
+      summary: Создать пост
+      description: Автор определяется по JWT.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePostRequest'
+            example:
+              title: Как выбрать томаты
+              content: Для салата выбираю плотные спелые томаты.
+              cover_image_url: null
+      responses:
+        '201':
+          description: Публикация создана.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/PostFull'
+              example:
+                data:
+                  id: 1
+                  title: Как выбрать томаты
+                  content: Для салата выбираю плотные спелые томаты.
+                  cover_image_url: null
+                  author:
+                    id: 1
+                    username: alina_cooks
+                    display_name: Алина
+                    avatar_url: null
+                  likes_count: 0
+                  comments_count: 0
+                  is_liked: false
+                  created_at: '2026-12-16T10:15:00Z'
+                  updated_at: '2026-12-16T10:15:00Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/users/{id}/posts:
+    get:
+      tags: [Blog]
+      operationId: listAuthorPosts
+      summary: Получить посты автора
+      description: Сначала новые публикации. JWT добавляет личные отметки читателя. Счётчики лайков и комментариев
+        могут обновляться с задержкой.
+      security:
+        - BearerAuth: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, pagination]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/PostListItem'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+              example:
+                data:
+                  - id: 1
+                    title: Как выбрать томаты
+                    content: Для салата выбираю плотные спелые томаты.
+                    cover_image_url: null
+                    author:
+                      id: 1
+                      username: alina_cooks
+                      display_name: Алина
+                      avatar_url: null
+                    likes_count: 0
+                    comments_count: 0
+                    is_liked: false
+                    created_at: '2026-12-16T10:15:00Z'
+                pagination:
+                  total: 1
+                  limit: 20
+                  offset: 0
+        '400':
+          $ref: '#/components/responses/BadId'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/posts/{id}:
+    get:
+      tags: [Blog]
+      operationId: getPost
+      summary: Получить пост по ID
+      description: С токеном доступны личные отметки. После лайка или комментария обновление счётчиков через RabbitMQ
+        может занять несколько секунд.
+      security:
+        - BearerAuth: []
+        - {}
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/PostFull'
+              example:
+                data:
+                  id: 1
+                  title: Как выбрать томаты
+                  content: Для салата выбираю плотные спелые томаты.
+                  cover_image_url: null
+                  author:
+                    id: 1
+                    username: alina_cooks
+                    display_name: Алина
+                    avatar_url: null
+                  likes_count: 0
+                  comments_count: 0
+                  is_liked: false
+                  created_at: '2026-12-16T10:15:00Z'
+                  updated_at: '2026-12-16T10:15:00Z'
+        '400':
+          $ref: '#/components/responses/BadId'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    patch:
+      tags: [Blog]
+      operationId: updatePost
+      summary: Изменить пост
+      description: Доступно автору. Передайте только изменяемые поля.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdatePostRequest'
+            example:
+              title: Как выбрать томаты
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/PostFull'
+              example:
+                data:
+                  id: 1
+                  title: Как выбрать томаты
+                  content: Для салата выбираю плотные спелые томаты.
+                  cover_image_url: null
+                  author:
+                    id: 1
+                    username: alina_cooks
+                    display_name: Алина
+                    avatar_url: null
+                  likes_count: 0
+                  comments_count: 0
+                  is_liked: false
+                  created_at: '2026-12-16T10:15:00Z'
+                  updated_at: '2026-12-16T10:15:00Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    delete:
+      tags: [Blog]
+      operationId: deletePost
+      summary: Удалить пост
+      description: Удаление доступно только автору поста.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204':
+          description: Объект удалён. Тело ответа отсутствует.
+        '400':
+          $ref: '#/components/responses/BadId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/recipes/{id}/comments:
+    get:
+      tags: [Engagement]
+      operationId: listRecipeComments
+      summary: Посмотреть комментарии к рецепту
+      description: Страница содержит корневые комментарии. Ответы вложены в replies.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, pagination]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Comment'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+              example:
+                data:
+                  - id: 1
+                    content: Добавила свежий базилик. Спасибо!
+                    author:
+                      id: 1
+                      username: alina_cooks
+                      display_name: Алина
+                      avatar_url: null
+                    parent_comment_id: null
+                    created_at: '2026-12-16T10:15:00Z'
+                pagination:
+                  total: 1
+                  limit: 20
+                  offset: 0
+        '400':
+          $ref: '#/components/responses/BadId'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    post:
+      tags: [Engagement]
+      operationId: createRecipeComment
+      summary: Прокомментировать рецепт
+      description: Для ответа укажите parent_comment_id комментария к этому же объекту.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCommentRequest'
+            example:
+              content: Добавила свежий базилик. Спасибо!
+      responses:
+        '201':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Comment'
+              example:
+                data:
+                  id: 1
+                  content: Добавила свежий базилик. Спасибо!
+                  author:
+                    id: 1
+                    username: alina_cooks
+                    display_name: Алина
+                    avatar_url: null
+                  parent_comment_id: null
+                  created_at: '2026-12-16T10:15:00Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/recipes/{id}/like:
+    post:
+      tags: [Engagement]
+      operationId: likeRecipe
+      summary: Поставить лайк рецепту
+      description: Ответ содержит актуальное число лайков. Повторный лайк возвращает 409.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '201':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Like'
+              example:
+                data:
+                  liked: true
+                  likes_count: 1
+        '400':
+          $ref: '#/components/responses/BadId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    delete:
+      tags: [Engagement]
+      operationId: unlikeRecipe
+      summary: Снять лайк с рецепта
+      description: Если лайка нет, сервис возвращает 404.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Like'
+              example:
+                data:
+                  liked: false
+                  likes_count: 0
+        '400':
+          $ref: '#/components/responses/BadId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/posts/{id}/comments:
+    get:
+      tags: [Engagement]
+      operationId: listPostComments
+      summary: Посмотреть комментарии к посту
+      description: Страница содержит корневые комментарии. Ответы вложены в replies.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, pagination]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Comment'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+              example:
+                data:
+                  - id: 1
+                    content: Добавила свежий базилик. Спасибо!
+                    author:
+                      id: 1
+                      username: alina_cooks
+                      display_name: Алина
+                      avatar_url: null
+                    parent_comment_id: null
+                    created_at: '2026-12-16T10:15:00Z'
+                pagination:
+                  total: 1
+                  limit: 20
+                  offset: 0
+        '400':
+          $ref: '#/components/responses/BadId'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    post:
+      tags: [Engagement]
+      operationId: createPostComment
+      summary: Прокомментировать пост
+      description: Для ответа укажите parent_comment_id комментария к этому же объекту.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCommentRequest'
+            example:
+              content: Добавила свежий базилик. Спасибо!
+      responses:
+        '201':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Comment'
+              example:
+                data:
+                  id: 1
+                  content: Добавила свежий базилик. Спасибо!
+                  author:
+                    id: 1
+                    username: alina_cooks
+                    display_name: Алина
+                    avatar_url: null
+                  parent_comment_id: null
+                  created_at: '2026-12-16T10:15:00Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/posts/{id}/like:
+    post:
+      tags: [Engagement]
+      operationId: likePost
+      summary: Поставить лайк посту
+      description: Ответ содержит актуальное число лайков. Повторный лайк возвращает 409.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '201':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Like'
+              example:
+                data:
+                  liked: true
+                  likes_count: 1
+        '400':
+          $ref: '#/components/responses/BadId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    delete:
+      tags: [Engagement]
+      operationId: unlikePost
+      summary: Снять лайк с поста
+      description: Если лайка нет, сервис возвращает 404.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Like'
+              example:
+                data:
+                  liked: false
+                  likes_count: 0
+        '400':
+          $ref: '#/components/responses/BadId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/comments/{id}:
+    delete:
+      tags: [Engagement]
+      operationId: deleteComment
+      summary: Удалить свой комментарий вместе с ответами
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204':
+          description: Объект удалён. Тело ответа отсутствует.
+        '400':
+          $ref: '#/components/responses/BadId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/recipes/{id}/save:
+    post:
+      tags: [Engagement]
+      operationId: saveRecipe
+      summary: Сохранить рецепт
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '201':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Saved'
+              example:
+                data:
+                  saved: true
+        '400':
+          $ref: '#/components/responses/BadId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    delete:
+      tags: [Engagement]
+      operationId: unsaveRecipe
+      summary: Убрать рецепт из сохранённых
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Saved'
+              example:
+                data:
+                  saved: false
+        '400':
+          $ref: '#/components/responses/BadId'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/v1/users/me/saved:
+    get:
+      tags: [Engagement]
+      operationId: listSavedRecipes
+      summary: Получить сохранённые рецепты
+      description: Краткие карточки загружаются из Recipe Service одним пакетным запросом.
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Запрос выполнен.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, pagination]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RecipeBrief'
+                  pagination:
+                    $ref: '#/components/schemas/Pagination'
+              example:
+                data:
+                  - id: 1
+                    title: Салат из томатов
+                    cover_image_url: null
+                    author_id: 1
+                pagination:
+                  total: 1
+                  limit: 20
+                  offset: 0
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
 
 components:
   securitySchemes:
@@ -36,9 +1910,163 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+      description: Вставьте значение data.access_token из ответа регистрации или входа без префикса Bearer.
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      description: Идентификатор объекта в пути.
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+        format: int64
+      example: 1
+
+    Limit:
+      name: limit
+      in: query
+      description: Размер страницы от 1 до 100. Значение за пределами диапазона ограничивается ближайшей границей.
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+    Offset:
+      name: offset
+      in: query
+      description: Число пропускаемых записей. Отрицательное значение заменяется нулём.
+      required: false
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+
+  responses:
+    BadRequest:
+      description: Некорректный JSON или параметр запроса.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: BAD_REQUEST
+              message: invalid JSON
+
+    Unauthorized:
+      description: Авторизация не пройдена.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: UNAUTHORIZED
+              message: Требуется авторизация
+
+    Forbidden:
+      description: Изменение доступно только автору.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: FORBIDDEN
+              message: action forbidden
+
+    NotFound:
+      description: Запрошенный объект не найден.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: NOT_FOUND
+              message: entity not found
+
+    Conflict:
+      description: Такая запись уже существует.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: CONFLICT
+              message: already exists
+
+    ValidationError:
+      description: Поля запроса не прошли проверку.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: check request fields
+
+    InternalError:
+      description: Ошибка обработки запроса сервисом.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: INTERNAL_ERROR
+              message: internal server error
+
+    BadGateway:
+      description: Gateway не смог связаться с сервисом.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: bad_gateway
+              message: upstream is unavailable
+
+    BadId:
+      description: Некорректный JSON или параметр запроса.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: BAD_REQUEST
+              message: invalid id
+
+    InvalidCredentials:
+      description: Авторизация не пройдена.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              code: UNAUTHORIZED
+              message: invalid credentials
 
   schemas:
-    # ---- Error ----
+    Health:
+      type: object
+      required: [status, service]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        service:
+          type: string
+
     Error:
       type: object
       required: [error]
@@ -49,31 +2077,28 @@ components:
           properties:
             code:
               type: string
-              example: NOT_FOUND
             message:
               type: string
-              example: "Сущность не найдена"
             details:
               type: array
               items:
                 type: string
 
-    # ---- Pagination ----
     Pagination:
       type: object
+      required: [total, limit, offset]
       properties:
         total:
           type: integer
-          format: int64
-          example: 100
+          minimum: 0
         limit:
           type: integer
-          example: 20
+          minimum: 1
+          maximum: 100
         offset:
           type: integer
-          example: 0
+          minimum: 0
 
-    # ---- Auth ----
     RegisterRequest:
       type: object
       required: [email, username, password, display_name]
@@ -81,20 +2106,20 @@ components:
         email:
           type: string
           format: email
-          example: user@example.com
         username:
           type: string
           minLength: 3
           maxLength: 100
-          example: chef_alina
+          description: От 3 до 100 байт UTF-8 после удаления пробелов по краям.
         password:
           type: string
-          minLength: 8
-          example: "strongPassword123"
+          format: password
+          description: Минимум 8 байт UTF-8.
         display_name:
           type: string
+          minLength: 1
           maxLength: 100
-          example: Алина
+          description: От 1 до 100 байт UTF-8 после удаления пробелов по краям.
 
     LoginRequest:
       type: object
@@ -103,10 +2128,10 @@ components:
         email:
           type: string
           format: email
-          example: user@example.com
         password:
           type: string
-          example: "strongPassword123"
+          format: password
+          minLength: 1
 
     RefreshRequest:
       type: object
@@ -114,532 +2139,104 @@ components:
       properties:
         refresh_token:
           type: string
+          minLength: 1
 
     TokenPair:
       type: object
+      required: [access_token, refresh_token, expires_in]
       properties:
         access_token:
           type: string
+          description: JWT для заголовка Authorization.
         refresh_token:
           type: string
+          description: Одноразовый токен обновления.
         expires_in:
           type: integer
-          description: Время жизни access_token в секундах
-          example: 3600
+          minimum: 0
+          description: Срок действия access-токена в секундах.
 
-    # ---- User ----
     UserShort:
       type: object
+      required: [id, username, display_name, avatar_url]
       properties:
         id:
           type: integer
+          minimum: 1
           format: int64
-          example: 1
         username:
           type: string
-          example: chef_alina
         display_name:
           type: string
-          example: Алина
         avatar_url:
-          type: string
-          nullable: true
-          example: "https://cdn.example.com/avatars/1.jpg"
+          type: [string, 'null']
 
     UserProfile:
-      type: object
-      properties:
-        id:
-          type: integer
-          format: int64
-          example: 1
-        email:
-          type: string
-          format: email
-          example: user@example.com
-        username:
-          type: string
-          example: chef_alina
-        display_name:
-          type: string
-          example: Алина
-        bio:
-          type: string
-          nullable: true
-          example: "Люблю готовить итальянскую кухню"
-        avatar_url:
-          type: string
-          nullable: true
-        followers_count:
-          type: integer
-          example: 42
-        following_count:
-          type: integer
-          example: 15
-        recipes_count:
-          type: integer
-          example: 8
-        created_at:
-          type: string
-          format: date-time
+      allOf:
+        - $ref: '#/components/schemas/UserShort'
+        - type: object
+          required: [email, bio, followers_count, following_count, recipes_count, created_at]
+          properties:
+            email:
+              type: string
+              format: email
+            bio:
+              type: [string, 'null']
+            followers_count:
+              type: integer
+              minimum: 0
+            following_count:
+              type: integer
+              minimum: 0
+            recipes_count:
+              type: integer
+              minimum: 0
+            created_at:
+              type: string
+              format: date-time
 
     UpdateUserRequest:
       type: object
       properties:
         display_name:
           type: string
+          minLength: 1
           maxLength: 100
+          description: От 1 до 100 байт UTF-8 после удаления пробелов по краям.
         bio:
-          type: string
+          type: [string, 'null']
         avatar_url:
-          type: string
+          type: [string, 'null']
 
-    # ---- Recipe ----
-    RecipeStepRequest:
+    FollowUser:
       type: object
-      required: [step_number, description]
+      required: [user, created_at]
       properties:
-        step_number:
+        user:
+          $ref: '#/components/schemas/UserShort'
+        created_at:
+          type: string
+          format: date-time
+
+    Following:
+      type: object
+      required: [following]
+      properties:
+        following:
+          type: boolean
+
+    Reference:
+      type: object
+      required: [id, name]
+      properties:
+        id:
           type: integer
           minimum: 1
-          example: 1
-        description:
-          type: string
-          example: "Нарезать лук мелкими кубиками"
-        image_url:
-          type: string
-          nullable: true
-
-    RecipeIngredientRequest:
-      type: object
-      required: [ingredient_id]
-      properties:
-        ingredient_id:
-          type: integer
-          format: int64
-          example: 5
-        quantity:
-          type: number
-          format: double
-          nullable: true
-          example: 200
-        unit_id:
-          type: integer
-          format: int64
-          nullable: true
-          example: 2
-        note:
-          type: string
-          nullable: true
-          example: "мелко нарезанный"
-
-    CreateRecipeRequest:
-      type: object
-      required: [title]
-      properties:
-        title:
-          type: string
-          maxLength: 255
-          example: "Паста Карбонара"
-        description:
-          type: string
-          nullable: true
-          example: "Классический итальянский рецепт"
-        cover_image_url:
-          type: string
-          nullable: true
-        video_url:
-          type: string
-          nullable: true
-        dish_type_id:
-          type: integer
-          format: int64
-          nullable: true
-          example: 1
-        difficulty_id:
-          type: integer
-          format: int64
-          nullable: true
-          example: 2
-        prep_time_minutes:
-          type: integer
-          minimum: 0
-          nullable: true
-          example: 15
-        cook_time_minutes:
-          type: integer
-          minimum: 0
-          nullable: true
-          example: 20
-        servings:
-          type: integer
-          minimum: 1
-          nullable: true
-          example: 4
-        steps:
-          type: array
-          items:
-            $ref: '#/components/schemas/RecipeStepRequest'
-        ingredients:
-          type: array
-          items:
-            $ref: '#/components/schemas/RecipeIngredientRequest'
-        tag_ids:
-          type: array
-          items:
-            type: integer
-            format: int64
-          example: [1, 3]
-
-    UpdateRecipeRequest:
-      type: object
-      properties:
-        title:
-          type: string
-          maxLength: 255
-        description:
-          type: string
-          nullable: true
-        cover_image_url:
-          type: string
-          nullable: true
-        video_url:
-          type: string
-          nullable: true
-        dish_type_id:
-          type: integer
-          format: int64
-          nullable: true
-        difficulty_id:
-          type: integer
-          format: int64
-          nullable: true
-        prep_time_minutes:
-          type: integer
-          minimum: 0
-          nullable: true
-        cook_time_minutes:
-          type: integer
-          minimum: 0
-          nullable: true
-        servings:
-          type: integer
-          minimum: 1
-          nullable: true
-        steps:
-          type: array
-          items:
-            $ref: '#/components/schemas/RecipeStepRequest'
-        ingredients:
-          type: array
-          items:
-            $ref: '#/components/schemas/RecipeIngredientRequest'
-        tag_ids:
-          type: array
-          items:
-            type: integer
-            format: int64
-
-    RecipeStep:
-      type: object
-      properties:
-        id:
-          type: integer
-          format: int64
-        step_number:
-          type: integer
-          example: 1
-        description:
-          type: string
-        image_url:
-          type: string
-          nullable: true
-
-    RecipeIngredient:
-      type: object
-      properties:
-        id:
-          type: integer
-          format: int64
-        ingredient:
-          $ref: '#/components/schemas/IngredientRef'
-        quantity:
-          type: number
-          format: double
-          nullable: true
-          example: 200
-        unit:
-          $ref: '#/components/schemas/MeasurementUnit'
-        note:
-          type: string
-          nullable: true
-
-    RecipeListItem:
-      type: object
-      properties:
-        id:
-          type: integer
-          format: int64
-          example: 1
-        title:
-          type: string
-          example: "Паста Карбонара"
-        description:
-          type: string
-          nullable: true
-        cover_image_url:
-          type: string
-          nullable: true
-        author:
-          $ref: '#/components/schemas/UserShort'
-        dish_type:
-          $ref: '#/components/schemas/DishType'
-        difficulty:
-          $ref: '#/components/schemas/Difficulty'
-        prep_time_minutes:
-          type: integer
-          nullable: true
-        cook_time_minutes:
-          type: integer
-          nullable: true
-        servings:
-          type: integer
-          nullable: true
-        likes_count:
-          type: integer
-          example: 12
-        comments_count:
-          type: integer
-          example: 3
-        tags:
-          type: array
-          items:
-            $ref: '#/components/schemas/Tag'
-        created_at:
-          type: string
-          format: date-time
-
-    RecipeFull:
-      type: object
-      properties:
-        id:
-          type: integer
-          format: int64
-        title:
-          type: string
-        description:
-          type: string
-          nullable: true
-        cover_image_url:
-          type: string
-          nullable: true
-        video_url:
-          type: string
-          nullable: true
-        author:
-          $ref: '#/components/schemas/UserShort'
-        dish_type:
-          $ref: '#/components/schemas/DishType'
-        difficulty:
-          $ref: '#/components/schemas/Difficulty'
-        prep_time_minutes:
-          type: integer
-          nullable: true
-        cook_time_minutes:
-          type: integer
-          nullable: true
-        servings:
-          type: integer
-          nullable: true
-        likes_count:
-          type: integer
-        comments_count:
-          type: integer
-        is_liked:
-          type: boolean
-          description: Лайкнул ли текущий пользователь (false если не авторизован)
-        is_saved:
-          type: boolean
-          description: Сохранён ли рецепт текущим пользователем
-        steps:
-          type: array
-          items:
-            $ref: '#/components/schemas/RecipeStep'
-        ingredients:
-          type: array
-          items:
-            $ref: '#/components/schemas/RecipeIngredient'
-        tags:
-          type: array
-          items:
-            $ref: '#/components/schemas/Tag'
-        created_at:
-          type: string
-          format: date-time
-        updated_at:
-          type: string
-          format: date-time
-
-    # ---- Post ----
-    CreatePostRequest:
-      type: object
-      required: [title, content]
-      properties:
-        title:
-          type: string
-          maxLength: 255
-          example: "Мой кулинарный путь"
-        content:
-          type: string
-          example: "Всё началось с простой яичницы..."
-        cover_image_url:
-          type: string
-          nullable: true
-
-    UpdatePostRequest:
-      type: object
-      properties:
-        title:
-          type: string
-          maxLength: 255
-        content:
-          type: string
-        cover_image_url:
-          type: string
-          nullable: true
-
-    PostListItem:
-      type: object
-      properties:
-        id:
-          type: integer
-          format: int64
-        title:
-          type: string
-        content:
-          type: string
-          description: Полный текст или превью
-        cover_image_url:
-          type: string
-          nullable: true
-        author:
-          $ref: '#/components/schemas/UserShort'
-        likes_count:
-          type: integer
-        comments_count:
-          type: integer
-        created_at:
-          type: string
-          format: date-time
-
-    PostFull:
-      type: object
-      properties:
-        id:
-          type: integer
-          format: int64
-        title:
-          type: string
-        content:
-          type: string
-        cover_image_url:
-          type: string
-          nullable: true
-        author:
-          $ref: '#/components/schemas/UserShort'
-        likes_count:
-          type: integer
-        comments_count:
-          type: integer
-        is_liked:
-          type: boolean
-          description: Лайкнул ли текущий пользователь
-        created_at:
-          type: string
-          format: date-time
-        updated_at:
-          type: string
-          format: date-time
-
-    # ---- Comment ----
-    CreateCommentRequest:
-      type: object
-      required: [content]
-      properties:
-        content:
-          type: string
-          example: "Отличный рецепт, спасибо!"
-        parent_comment_id:
-          type: integer
-          format: int64
-          nullable: true
-          description: ID родительского комментария для ответа
-
-    Comment:
-      type: object
-      properties:
-        id:
-          type: integer
-          format: int64
-        author:
-          $ref: '#/components/schemas/UserShort'
-        content:
-          type: string
-        parent_comment_id:
-          type: integer
-          format: int64
-          nullable: true
-        replies:
-          type: array
-          description: Вложенные ответы (только для корневых комментариев)
-          items:
-            $ref: '#/components/schemas/Comment'
-        created_at:
-          type: string
-          format: date-time
-
-    # ---- References ----
-    DishType:
-      type: object
-      properties:
-        id:
-          type: integer
           format: int64
         name:
           type: string
-          example: "Суп"
 
-    Difficulty:
-      type: object
-      properties:
-        id:
-          type: integer
-          format: int64
-        name:
-          type: string
-          example: "Средняя"
-
-    Tag:
-      type: object
-      properties:
-        id:
-          type: integer
-          format: int64
-        name:
-          type: string
-          example: "вегетарианское"
-
-    IngredientRef:
-      type: object
-      properties:
-        id:
-          type: integer
-          format: int64
-        name:
-          type: string
-          example: "Томаты"
-
-    CreateDishTypeRequest:
+    CreateReferenceRequest:
       type: object
       required: [name]
       properties:
@@ -647,17 +2244,7 @@ components:
           type: string
           minLength: 1
           maxLength: 100
-          example: "Гарнир"
-
-    CreateTagRequest:
-      type: object
-      required: [name]
-      properties:
-        name:
-          type: string
-          minLength: 1
-          maxLength: 100
-          example: "без глютена"
+          description: От 1 до 100 байт UTF-8 после удаления пробелов по краям.
 
     CreateIngredientRequest:
       type: object
@@ -667,1516 +2254,408 @@ components:
           type: string
           minLength: 1
           maxLength: 200
-          example: "Пекорино"
+          description: От 1 до 200 байт UTF-8 после удаления пробелов по краям.
 
-    MeasurementUnit:
+    RecipeStepRequest:
       type: object
-      nullable: true
+      required: [step_number, description]
+      properties:
+        step_number:
+          type: integer
+          minimum: 1
+        description:
+          type: string
+          minLength: 1
+        image_url:
+          type: [string, 'null']
+
+    RecipeIngredientRequest:
+      type: object
+      required: [ingredient_id]
+      properties:
+        ingredient_id:
+          type: integer
+          minimum: 1
+          format: int64
+        quantity:
+          type: [number, 'null']
+        unit_id:
+          type: [integer, 'null']
+          minimum: 1
+          format: int64
+        note:
+          type: [string, 'null']
+
+    CreateRecipeRequest:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: От 1 до 255 байт UTF-8 после удаления пробелов по краям.
+        description:
+          type: [string, 'null']
+        cover_image_url:
+          type: [string, 'null']
+        video_url:
+          type: [string, 'null']
+        dish_type_id:
+          type: [integer, 'null']
+          minimum: 1
+          format: int64
+        difficulty_id:
+          type: [integer, 'null']
+          minimum: 1
+          format: int64
+        prep_time_minutes:
+          type: [integer, 'null']
+          minimum: 0
+        cook_time_minutes:
+          type: [integer, 'null']
+          minimum: 0
+        servings:
+          type: [integer, 'null']
+          minimum: 1
+        tag_ids:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            format: int64
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecipeStepRequest'
+        ingredients:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecipeIngredientRequest'
+
+    UpdateRecipeRequest:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: От 1 до 255 байт UTF-8 после удаления пробелов по краям.
+        description:
+          type: [string, 'null']
+        cover_image_url:
+          type: [string, 'null']
+        video_url:
+          type: [string, 'null']
+        dish_type_id:
+          type: [integer, 'null']
+          minimum: 1
+          format: int64
+        difficulty_id:
+          type: [integer, 'null']
+          minimum: 1
+          format: int64
+        prep_time_minutes:
+          type: [integer, 'null']
+          minimum: 0
+        cook_time_minutes:
+          type: [integer, 'null']
+          minimum: 0
+        servings:
+          type: [integer, 'null']
+          minimum: 1
+        tag_ids:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            format: int64
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecipeStepRequest'
+        ingredients:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecipeIngredientRequest'
+      description: Чтобы сохранить шаги и ингредиенты, передайте оба массива целиком. Пропущенный массив очищается.
+
+    RecipeStep:
+      type: object
+      required: [id, step_number, description, image_url]
       properties:
         id:
           type: integer
+          minimum: 1
           format: int64
-        name:
+        step_number:
+          type: integer
+          minimum: 1
+        description:
           type: string
-          example: "грамм"
-        short_name:
-          type: string
-          example: "г"
+          minLength: 1
+        image_url:
+          type: [string, 'null']
 
-    # ---- Follow ----
-    FollowUser:
+    RecipeIngredient:
+      type: object
+      required: [id, ingredient_id, quantity, unit_id, note]
+      properties:
+        id:
+          type: integer
+          minimum: 1
+          format: int64
+        ingredient_id:
+          type: integer
+          minimum: 1
+          format: int64
+        quantity:
+          type: [number, 'null']
+        unit_id:
+          type: [integer, 'null']
+          minimum: 1
+          format: int64
+        note:
+          type: [string, 'null']
+
+    RecipeListItem:
+      type: object
+      required:
+        - id
+        - title
+        - description
+        - cover_image_url
+        - dish_type_id
+        - difficulty_id
+        - prep_time_minutes
+        - cook_time_minutes
+        - servings
+        - tag_ids
+        - author
+        - likes_count
+        - comments_count
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: integer
+          minimum: 1
+          format: int64
+        title:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: От 1 до 255 байт UTF-8 после удаления пробелов по краям.
+        description:
+          type: [string, 'null']
+        cover_image_url:
+          type: [string, 'null']
+        video_url:
+          type: [string, 'null']
+        dish_type_id:
+          type: [integer, 'null']
+          minimum: 1
+          format: int64
+        difficulty_id:
+          type: [integer, 'null']
+          minimum: 1
+          format: int64
+        prep_time_minutes:
+          type: [integer, 'null']
+          minimum: 0
+        cook_time_minutes:
+          type: [integer, 'null']
+          minimum: 0
+        servings:
+          type: [integer, 'null']
+          minimum: 1
+        tag_ids:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            format: int64
+        author:
+          $ref: '#/components/schemas/UserShort'
+        likes_count:
+          type: integer
+          minimum: 0
+        comments_count:
+          type: integer
+          minimum: 0
+        is_liked:
+          type: boolean
+        is_saved:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      description: Поля is_liked и is_saved передаются только при значении true.
+
+    RecipeFull:
+      allOf:
+        - $ref: '#/components/schemas/RecipeListItem'
+        - type: object
+          properties:
+            steps:
+              type: array
+              items:
+                $ref: '#/components/schemas/RecipeStep'
+            ingredients:
+              type: array
+              items:
+                $ref: '#/components/schemas/RecipeIngredient'
+      description: Содержит шаги и ингредиенты, если они есть.
+
+    RecipeBrief:
+      type: object
+      required: [id, title, cover_image_url, author_id]
+      properties:
+        id:
+          type: integer
+          minimum: 1
+          format: int64
+        title:
+          type: string
+        cover_image_url:
+          type: [string, 'null']
+        author_id:
+          type: integer
+          minimum: 1
+          format: int64
+
+    CreatePostRequest:
+      type: object
+      required: [title, content]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: От 1 до 255 байт UTF-8 после удаления пробелов по краям.
+        content:
+          type: string
+          minLength: 1
+        cover_image_url:
+          type: [string, 'null']
+
+    UpdatePostRequest:
       type: object
       properties:
-        user:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: От 1 до 255 байт UTF-8 после удаления пробелов по краям.
+        content:
+          type: string
+          minLength: 1
+        cover_image_url:
+          type: [string, 'null']
+
+    PostListItem:
+      type: object
+      required:
+        - id
+        - title
+        - content
+        - cover_image_url
+        - author
+        - likes_count
+        - comments_count
+        - is_liked
+        - created_at
+      properties:
+        id:
+          type: integer
+          minimum: 1
+          format: int64
+        title:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: От 1 до 255 байт UTF-8 после удаления пробелов по краям.
+        content:
+          type: string
+          minLength: 1
+        cover_image_url:
+          type: [string, 'null']
+        author:
           $ref: '#/components/schemas/UserShort'
+        likes_count:
+          type: integer
+          minimum: 0
+        comments_count:
+          type: integer
+          minimum: 0
+        is_liked:
+          type: boolean
         created_at:
           type: string
           format: date-time
 
-  responses:
-    BadRequest:
-      description: Невалидный JSON или параметры
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/Error'
-          example:
-            error:
-              code: BAD_REQUEST
-              message: "Невалидный формат JSON"
+    PostFull:
+      allOf:
+        - $ref: '#/components/schemas/PostListItem'
+        - type: object
+          required: [updated_at]
+          properties:
+            updated_at:
+              type: string
+              format: date-time
 
-    Unauthorized:
-      description: Нет или невалидный токен
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/Error'
-          example:
-            error:
-              code: UNAUTHORIZED
-              message: "Требуется авторизация"
-
-    Forbidden:
-      description: Действие запрещено (не автор)
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/Error'
-          example:
-            error:
-              code: FORBIDDEN
-              message: "Нет прав на выполнение действия"
-
-    NotFound:
-      description: Сущность не найдена
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/Error'
-          example:
-            error:
-              code: NOT_FOUND
-              message: "Сущность не найдена"
-
-    Conflict:
-      description: Дубликат (email, username, повторный лайк)
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/Error'
-          example:
-            error:
-              code: CONFLICT
-              message: "Пользователь с таким email уже существует"
-
-    ValidationError:
-      description: Невалидные данные
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/Error'
-          example:
-            error:
-              code: VALIDATION_ERROR
-              message: "Поле email обязательно"
-              details:
-                - "email: обязательное поле"
-
-    InternalError:
-      description: Внутренняя ошибка сервера
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/Error'
-          example:
-            error:
-              code: INTERNAL_ERROR
-              message: "Внутренняя ошибка сервера"
-
-paths:
-  # ==================== AUTH ====================
-  /auth/register:
-    post:
-      tags: [Auth]
-      summary: Регистрация нового пользователя
-      requestBody:
-        required: true
+    CreateCommentRequest:
+      type: object
+      required: [content]
+      properties:
         content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RegisterRequest'
-      responses:
-        '201':
-          description: Пользователь создан, возвращается пара токенов
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    $ref: '#/components/schemas/TokenPair'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '500':
-          $ref: '#/components/responses/InternalError'
+          type: string
+          minLength: 1
+        parent_comment_id:
+          type: [integer, 'null']
+          minimum: 1
+          format: int64
 
-  /auth/login:
-    post:
-      tags: [Auth]
-      summary: Вход пользователя
-      requestBody:
-        required: true
+    Comment:
+      type: object
+      required: [id, content, author, parent_comment_id, created_at]
+      properties:
+        id:
+          type: integer
+          minimum: 1
+          format: int64
+        author:
+          $ref: '#/components/schemas/UserShort'
         content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/LoginRequest'
-      responses:
-        '200':
-          description: Успешный вход
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    $ref: '#/components/schemas/TokenPair'
-        '401':
-          description: Неверный email или пароль
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-              example:
-                error:
-                  code: UNAUTHORIZED
-                  message: "Неверный email или пароль"
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '500':
-          $ref: '#/components/responses/InternalError'
+          type: string
+        parent_comment_id:
+          type: [integer, 'null']
+          minimum: 1
+          format: int64
+        created_at:
+          type: string
+          format: date-time
+        replies:
+          type: array
+          items:
+            $ref: '#/components/schemas/Comment'
 
-  /auth/refresh:
-    post:
-      tags: [Auth]
-      summary: Обновление access-токена
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/RefreshRequest'
-      responses:
-        '200':
-          description: Новая пара токенов
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    $ref: '#/components/schemas/TokenPair'
-        '401':
-          description: Невалидный или истёкший refresh-токен
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-              example:
-                error:
-                  code: UNAUTHORIZED
-                  message: "Невалидный refresh-токен"
-        '500':
-          $ref: '#/components/responses/InternalError'
+    Like:
+      type: object
+      required: [liked, likes_count]
+      properties:
+        liked:
+          type: boolean
+        likes_count:
+          type: integer
+          minimum: 0
 
-  # ==================== USERS ====================
-  /users/{id}:
-    get:
-      tags: [Users]
-      summary: Профиль пользователя
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-      responses:
-        '200':
-          description: Профиль пользователя
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    $ref: '#/components/schemas/UserProfile'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /users/me:
-    patch:
-      tags: [Users]
-      summary: Редактирование своего профиля
-      security:
-        - BearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateUserRequest'
-      responses:
-        '200':
-          description: Обновлённый профиль
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    $ref: '#/components/schemas/UserProfile'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /users/{id}/recipes:
-    get:
-      tags: [Users]
-      summary: Рецепты пользователя
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-        - name: limit
-          in: query
-          schema:
-            type: integer
-            default: 20
-            minimum: 1
-            maximum: 100
-        - name: offset
-          in: query
-          schema:
-            type: integer
-            default: 0
-            minimum: 0
-      responses:
-        '200':
-          description: Список рецептов пользователя
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/RecipeListItem'
-                  pagination:
-                    $ref: '#/components/schemas/Pagination'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /users/{id}/posts:
-    get:
-      tags: [Users]
-      summary: Посты пользователя
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-        - name: limit
-          in: query
-          schema:
-            type: integer
-            default: 20
-            minimum: 1
-            maximum: 100
-        - name: offset
-          in: query
-          schema:
-            type: integer
-            default: 0
-            minimum: 0
-      responses:
-        '200':
-          description: Список постов пользователя
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/PostListItem'
-                  pagination:
-                    $ref: '#/components/schemas/Pagination'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  # ==================== RECIPES ====================
-  /recipes:
-    post:
-      tags: [Recipes]
-      summary: Создать рецепт
-      security:
-        - BearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateRecipeRequest'
-      responses:
-        '201':
-          description: Рецепт создан
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    $ref: '#/components/schemas/RecipeFull'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-    get:
-      tags: [Recipes]
-      summary: Список рецептов с фильтрацией
-      parameters:
-        - name: dish_type_id
-          in: query
-          description: Фильтр по типу блюда
-          schema:
-            type: integer
-            format: int64
-        - name: difficulty_id
-          in: query
-          description: Фильтр по уровню сложности
-          schema:
-            type: integer
-            format: int64
-        - name: ingredient_ids
-          in: query
-          description: Фильтр по ингредиентам (через запятую)
-          schema:
-            type: string
-          example: "1,5,12"
-        - name: tag_ids
-          in: query
-          description: Фильтр по тегам (через запятую)
-          schema:
-            type: string
-          example: "2,7"
-        - name: search
-          in: query
-          description: Поиск по названию рецепта
-          schema:
-            type: string
-        - name: limit
-          in: query
-          schema:
-            type: integer
-            default: 20
-            minimum: 1
-            maximum: 100
-        - name: offset
-          in: query
-          schema:
-            type: integer
-            default: 0
-            minimum: 0
-      responses:
-        '200':
-          description: Список рецептов
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/RecipeListItem'
-                  pagination:
-                    $ref: '#/components/schemas/Pagination'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /recipes/{id}:
-    get:
-      tags: [Recipes]
-      summary: Полный рецепт
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-      responses:
-        '200':
-          description: Полный рецепт с шагами, ингредиентами и автором
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    $ref: '#/components/schemas/RecipeFull'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-    patch:
-      tags: [Recipes]
-      summary: Обновить рецепт (только автор)
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateRecipeRequest'
-      responses:
-        '200':
-          description: Обновлённый рецепт
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    $ref: '#/components/schemas/RecipeFull'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-    delete:
-      tags: [Recipes]
-      summary: Удалить рецепт (только автор)
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-      responses:
-        '204':
-          description: Рецепт удалён
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  # ==================== POSTS ====================
-  /posts:
-    post:
-      tags: [Posts]
-      summary: Создать пост
-      security:
-        - BearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreatePostRequest'
-      responses:
-        '201':
-          description: Пост создан
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    $ref: '#/components/schemas/PostFull'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-    get:
-      tags: [Posts]
-      summary: Список постов
-      parameters:
-        - name: limit
-          in: query
-          schema:
-            type: integer
-            default: 20
-            minimum: 1
-            maximum: 100
-        - name: offset
-          in: query
-          schema:
-            type: integer
-            default: 0
-            minimum: 0
-      responses:
-        '200':
-          description: Список постов
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/PostListItem'
-                  pagination:
-                    $ref: '#/components/schemas/Pagination'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /posts/{id}:
-    get:
-      tags: [Posts]
-      summary: Пост целиком
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-      responses:
-        '200':
-          description: Полный пост
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    $ref: '#/components/schemas/PostFull'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-    patch:
-      tags: [Posts]
-      summary: Обновить пост (только автор)
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdatePostRequest'
-      responses:
-        '200':
-          description: Обновлённый пост
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    $ref: '#/components/schemas/PostFull'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-    delete:
-      tags: [Posts]
-      summary: Удалить пост (только автор)
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-      responses:
-        '204':
-          description: Пост удалён
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  # ==================== COMMENTS ====================
-  /recipes/{id}/comments:
-    post:
-      tags: [Comments]
-      summary: Комментарий к рецепту
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          description: ID рецепта
-          schema:
-            type: integer
-            format: int64
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateCommentRequest'
-      responses:
-        '201':
-          description: Комментарий создан
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    $ref: '#/components/schemas/Comment'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-    get:
-      tags: [Comments]
-      summary: Комментарии к рецепту
-      parameters:
-        - name: id
-          in: path
-          required: true
-          description: ID рецепта
-          schema:
-            type: integer
-            format: int64
-        - name: limit
-          in: query
-          schema:
-            type: integer
-            default: 20
-            minimum: 1
-            maximum: 100
-        - name: offset
-          in: query
-          schema:
-            type: integer
-            default: 0
-            minimum: 0
-      responses:
-        '200':
-          description: Список корневых комментариев с вложенными ответами
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/Comment'
-                  pagination:
-                    $ref: '#/components/schemas/Pagination'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /posts/{id}/comments:
-    post:
-      tags: [Comments]
-      summary: Комментарий к посту
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          description: ID поста
-          schema:
-            type: integer
-            format: int64
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateCommentRequest'
-      responses:
-        '201':
-          description: Комментарий создан
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    $ref: '#/components/schemas/Comment'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-    get:
-      tags: [Comments]
-      summary: Комментарии к посту
-      parameters:
-        - name: id
-          in: path
-          required: true
-          description: ID поста
-          schema:
-            type: integer
-            format: int64
-        - name: limit
-          in: query
-          schema:
-            type: integer
-            default: 20
-            minimum: 1
-            maximum: 100
-        - name: offset
-          in: query
-          schema:
-            type: integer
-            default: 0
-            minimum: 0
-      responses:
-        '200':
-          description: Список комментариев
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/Comment'
-                  pagination:
-                    $ref: '#/components/schemas/Pagination'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /comments/{id}:
-    delete:
-      tags: [Comments]
-      summary: Удалить свой комментарий
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          description: ID комментария
-          schema:
-            type: integer
-            format: int64
-      responses:
-        '204':
-          description: Комментарий удалён
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  # ==================== LIKES ====================
-  /recipes/{id}/like:
-    post:
-      tags: [Likes]
-      summary: Поставить лайк рецепту
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-      responses:
-        '201':
-          description: Лайк поставлен
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: object
-                    properties:
-                      liked:
-                        type: boolean
-                        example: true
-                      likes_count:
-                        type: integer
-                        example: 13
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          description: Лайк уже поставлен
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-              example:
-                error:
-                  code: CONFLICT
-                  message: "Вы уже поставили лайк этому рецепту"
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-    delete:
-      tags: [Likes]
-      summary: Убрать лайк с рецепта
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-      responses:
-        '200':
-          description: Лайк убран
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: object
-                    properties:
-                      liked:
-                        type: boolean
-                        example: false
-                      likes_count:
-                        type: integer
-                        example: 12
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /posts/{id}/like:
-    post:
-      tags: [Likes]
-      summary: Поставить лайк посту
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-      responses:
-        '201':
-          description: Лайк поставлен
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: object
-                    properties:
-                      liked:
-                        type: boolean
-                        example: true
-                      likes_count:
-                        type: integer
-                        example: 5
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          description: Лайк уже поставлен
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-              example:
-                error:
-                  code: CONFLICT
-                  message: "Вы уже поставили лайк этому посту"
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-    delete:
-      tags: [Likes]
-      summary: Убрать лайк с поста
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-      responses:
-        '200':
-          description: Лайк убран
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: object
-                    properties:
-                      liked:
-                        type: boolean
-                        example: false
-                      likes_count:
-                        type: integer
-                        example: 4
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  # ==================== FOLLOWS ====================
-  /users/{id}/follow:
-    post:
-      tags: [Follows]
-      summary: Подписаться на пользователя
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          description: ID пользователя, на которого подписываемся
-          schema:
-            type: integer
-            format: int64
-      responses:
-        '201':
-          description: Подписка оформлена
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: object
-                    properties:
-                      following:
-                        type: boolean
-                        example: true
-        '400':
-          description: Нельзя подписаться на себя
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-              example:
-                error:
-                  code: BAD_REQUEST
-                  message: "Нельзя подписаться на самого себя"
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          description: Подписка уже существует
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-              example:
-                error:
-                  code: CONFLICT
-                  message: "Вы уже подписаны на этого пользователя"
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-    delete:
-      tags: [Follows]
-      summary: Отписаться от пользователя
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-      responses:
-        '200':
-          description: Подписка отменена
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: object
-                    properties:
-                      following:
-                        type: boolean
-                        example: false
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /users/{id}/followers:
-    get:
-      tags: [Follows]
-      summary: Подписчики пользователя
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-        - name: limit
-          in: query
-          schema:
-            type: integer
-            default: 20
-            minimum: 1
-            maximum: 100
-        - name: offset
-          in: query
-          schema:
-            type: integer
-            default: 0
-            minimum: 0
-      responses:
-        '200':
-          description: Список подписчиков
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/FollowUser'
-                  pagination:
-                    $ref: '#/components/schemas/Pagination'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /users/{id}/following:
-    get:
-      tags: [Follows]
-      summary: Подписки пользователя
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-        - name: limit
-          in: query
-          schema:
-            type: integer
-            default: 20
-            minimum: 1
-            maximum: 100
-        - name: offset
-          in: query
-          schema:
-            type: integer
-            default: 0
-            minimum: 0
-      responses:
-        '200':
-          description: Список подписок
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/FollowUser'
-                  pagination:
-                    $ref: '#/components/schemas/Pagination'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  # ==================== SAVED RECIPES ====================
-  /recipes/{id}/save:
-    post:
-      tags: [Saved Recipes]
-      summary: Сохранить рецепт
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-      responses:
-        '201':
-          description: Рецепт сохранён
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: object
-                    properties:
-                      saved:
-                        type: boolean
-                        example: true
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          description: Рецепт уже сохранён
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-              example:
-                error:
-                  code: CONFLICT
-                  message: "Рецепт уже сохранён"
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-    delete:
-      tags: [Saved Recipes]
-      summary: Убрать рецепт из сохранённых
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: integer
-            format: int64
-      responses:
-        '200':
-          description: Рецепт убран из сохранённых
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: object
-                    properties:
-                      saved:
-                        type: boolean
-                        example: false
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /users/me/saved:
-    get:
-      tags: [Saved Recipes]
-      summary: Мои сохранённые рецепты
-      security:
-        - BearerAuth: []
-      parameters:
-        - name: limit
-          in: query
-          schema:
-            type: integer
-            default: 20
-            minimum: 1
-            maximum: 100
-        - name: offset
-          in: query
-          schema:
-            type: integer
-            default: 0
-            minimum: 0
-      responses:
-        '200':
-          description: Список сохранённых рецептов
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/RecipeListItem'
-                  pagination:
-                    $ref: '#/components/schemas/Pagination'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  # ==================== REFERENCES ====================
-  /dish-types:
-    get:
-      tags: [References]
-      summary: Типы блюд
-      responses:
-        '200':
-          description: Список типов блюд
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/DishType'
-        '500':
-          $ref: '#/components/responses/InternalError'
-    post:
-      tags: [References]
-      summary: Создать тип блюда
-      description: Требуется авторизация. Имя не должно дублировать существующее (без учёта регистра).
-      security:
-        - BearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateDishTypeRequest'
-      responses:
-        '201':
-          description: Тип блюда создан
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    $ref: '#/components/schemas/DishType'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /difficulties:
-    get:
-      tags: [References]
-      summary: Уровни сложности
-      responses:
-        '200':
-          description: Список уровней сложности
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/Difficulty'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /tags:
-    get:
-      tags: [References]
-      summary: Список тегов
-      responses:
-        '200':
-          description: Список тегов
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/Tag'
-        '500':
-          $ref: '#/components/responses/InternalError'
-    post:
-      tags: [References]
-      summary: Создать тег
-      description: Требуется авторизация. Имя не должно дублировать существующее (без учёта регистра).
-      security:
-        - BearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateTagRequest'
-      responses:
-        '201':
-          description: Тег создан
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    $ref: '#/components/schemas/Tag'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /ingredients:
-    get:
-      tags: [References]
-      summary: Поиск ингредиентов (автокомплит)
-      parameters:
-        - name: q
-          in: query
-          description: Поисковый запрос по названию ингредиента
-          required: false
-          schema:
-            type: string
-          example: "томат"
-        - name: limit
-          in: query
-          schema:
-            type: integer
-            default: 20
-            minimum: 1
-            maximum: 100
-      responses:
-        '200':
-          description: Список ингредиентов
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: '#/components/schemas/IngredientRef'
-        '500':
-          $ref: '#/components/responses/InternalError'
-    post:
-      tags: [References]
-      summary: Создать ингредиент
-      description: Требуется авторизация. Имя не должно дублировать существующее (без учёта регистра).
-      security:
-        - BearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateIngredientRequest'
-      responses:
-        '201':
-          description: Ингредиент создан
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    $ref: '#/components/schemas/IngredientRef'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '422':
-          $ref: '#/components/responses/ValidationError'
-        '500':
-          $ref: '#/components/responses/InternalError'
+    Saved:
+      type: object
+      required: [saved]
+      properties:
+        saved:
+          type: boolean

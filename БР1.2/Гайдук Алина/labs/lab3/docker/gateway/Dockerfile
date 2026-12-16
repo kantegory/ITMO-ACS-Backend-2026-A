@@ -28,19 +28,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     wget \
     && rm -rf /var/lib/apt/lists/*
 
-RUN useradd --system --uid 65532 --home /nonexistent --shell /usr/sbin/nologin appuser \
-    && mkdir -p /app/docs \
-    && chown -R appuser:appuser /app
+RUN useradd --system --uid 65532 --home /nonexistent --shell /usr/sbin/nologin appuser
 
 WORKDIR /app
 
 COPY --from=build --chown=appuser:appuser /out/recipehub /app/recipehub
-COPY --chown=appuser:appuser docs/openapi.yaml /app/docs/openapi.yaml
 
 USER appuser
 
-ENV HTTP_ADDR=:8080 \
-    OPENAPI_SPEC_PATH=/app/docs/openapi.yaml
+ENV HTTP_ADDR=:8080
 
 EXPOSE 8080
 

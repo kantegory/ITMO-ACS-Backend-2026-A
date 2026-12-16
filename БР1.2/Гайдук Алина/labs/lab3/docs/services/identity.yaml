@@ -1,0 +1,191 @@
+openapi: 3.1.0
+info:
+  title: RecipeHub · Identity Service
+  version: 1.0.0
+  description: Регистрация, вход, профиль и подписки. Прямой адрес сервиса доступен в сети приложения. Внутренние
+    операции требуют X-Service-Token и не проходят через Gateway. Для публичных запросов в Swagger UI выберите Gateway.
+servers:
+  - url: http://identity-service:8080
+    description: Внутренняя сеть Docker Compose или Kubernetes
+  - url: http://localhost:8081
+    description: Запуск отдельного процесса Go
+tags:
+  - name: Identity
+    description: Регистрация, вход, профиль и подписки.
+  - name: Internal
+    description: Межсервисный HTTP API. Внешним клиентам недоступен.
+
+paths:
+  /healthz:
+    get:
+      tags: [Identity]
+      operationId: checkIdentityHealth
+      summary: Проверить доступность identity-service
+      description: Отвечает сам HTTP-сервер. Проверка не обращается к зависимостям.
+      security: []
+      responses:
+        '200':
+          description: Процесс отвечает.
+          content:
+            application/json:
+              schema:
+                $ref: ../openapi.yaml#/components/schemas/Health
+              example:
+                status: ok
+                service: identity-service
+
+  /api/v1/auth/register:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1auth~1register
+
+  /api/v1/auth/login:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1auth~1login
+
+  /api/v1/auth/refresh:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1auth~1refresh
+
+  /api/v1/users/{id}:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1users~1{id}
+
+  /api/v1/users/me:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1users~1me
+
+  /api/v1/users/{id}/followers:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1users~1{id}~1followers
+
+  /api/v1/users/{id}/following:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1users~1{id}~1following
+
+  /api/v1/users/{id}/follow:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1users~1{id}~1follow
+
+  /internal/v1/users/{id}/exists:
+    get:
+      tags: [Internal]
+      operationId: checkUserExists
+      summary: Проверить существование пользователя
+      security:
+        - ServiceToken: []
+      description: Если объект не найден, сервис возвращает 200 и exists=false.
+      parameters:
+        - $ref: ../openapi.yaml#/components/parameters/Id
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [exists]
+                properties:
+                  exists:
+                    type: boolean
+              example:
+                exists: true
+        '400':
+          $ref: ../openapi.yaml#/components/responses/BadId
+        '401':
+          $ref: '#/components/responses/ServiceUnauthorized'
+        '500':
+          $ref: ../openapi.yaml#/components/responses/InternalError
+
+  /internal/v1/users/{id}:
+    get:
+      tags: [Internal]
+      operationId: getUserShort
+      summary: Получить краткий профиль
+      security:
+        - ServiceToken: []
+      parameters:
+        - $ref: ../openapi.yaml#/components/parameters/Id
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            application/json:
+              schema:
+                $ref: ../openapi.yaml#/components/schemas/UserShort
+              example:
+                id: 1
+                username: alina_cooks
+                display_name: Алина
+                avatar_url: null
+        '400':
+          $ref: ../openapi.yaml#/components/responses/BadId
+        '401':
+          $ref: '#/components/responses/ServiceUnauthorized'
+        '404':
+          $ref: ../openapi.yaml#/components/responses/NotFound
+        '500':
+          $ref: ../openapi.yaml#/components/responses/InternalError
+
+  /internal/v1/users/batch:
+    post:
+      tags: [Internal]
+      operationId: getUsersBatch
+      summary: Загрузить авторов по списку ID
+      security:
+        - ServiceToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids:
+                  type: array
+                  items:
+                    type: integer
+                    minimum: 1
+                    format: int64
+            example:
+              ids: [1]
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [users]
+                properties:
+                  users:
+                    type: array
+                    items:
+                      $ref: ../openapi.yaml#/components/schemas/UserShort
+              example:
+                users:
+                  - id: 1
+                    username: alina_cooks
+                    display_name: Алина
+                    avatar_url: null
+        '400':
+          $ref: ../openapi.yaml#/components/responses/BadRequest
+        '401':
+          $ref: '#/components/responses/ServiceUnauthorized'
+        '500':
+          $ref: ../openapi.yaml#/components/responses/InternalError
+
+components:
+  securitySchemes:
+    BearerAuth:
+      $ref: ../openapi.yaml#/components/securitySchemes/BearerAuth
+
+    ServiceToken:
+      type: apiKey
+      name: X-Service-Token
+      in: header
+      description: Служебное значение передаётся только внутри сети приложения.
+
+  responses:
+    ServiceUnauthorized:
+      description: Авторизация не пройдена.
+      content:
+        application/json:
+          schema:
+            $ref: ../openapi.yaml#/components/schemas/Error
+          example:
+            error:
+              code: UNAUTHORIZED
+              message: service token required

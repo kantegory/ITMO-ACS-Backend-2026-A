@@ -1,0 +1,220 @@
+openapi: 3.1.0
+info:
+  title: RecipeHub · Engagement Service
+  version: 1.0.0
+  description: Комментарии, лайки и сохранённые рецепты. Прямой адрес сервиса доступен в сети приложения. Внутренние
+    операции требуют X-Service-Token и не проходят через Gateway. Для публичных запросов в Swagger UI выберите Gateway.
+servers:
+  - url: http://engagement-service:8080
+    description: Внутренняя сеть Docker Compose или Kubernetes
+  - url: http://localhost:8085
+    description: Запуск отдельного процесса Go
+tags:
+  - name: Engagement
+    description: Комментарии, лайки и сохранённые рецепты.
+  - name: Internal
+    description: Межсервисный HTTP API. Внешним клиентам недоступен.
+
+paths:
+  /healthz:
+    get:
+      tags: [Engagement]
+      operationId: checkEngagementHealth
+      summary: Проверить доступность engagement-service
+      description: Отвечает сам HTTP-сервер. Проверка не обращается к зависимостям.
+      security: []
+      responses:
+        '200':
+          description: Процесс отвечает.
+          content:
+            application/json:
+              schema:
+                $ref: ../openapi.yaml#/components/schemas/Health
+              example:
+                status: ok
+                service: engagement-service
+
+  /api/v1/recipes/{id}/comments:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1recipes~1{id}~1comments
+
+  /api/v1/recipes/{id}/like:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1recipes~1{id}~1like
+
+  /api/v1/posts/{id}/comments:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1posts~1{id}~1comments
+
+  /api/v1/posts/{id}/like:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1posts~1{id}~1like
+
+  /api/v1/comments/{id}:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1comments~1{id}
+
+  /api/v1/recipes/{id}/save:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1recipes~1{id}~1save
+
+  /api/v1/users/me/saved:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1users~1me~1saved
+
+  /internal/v1/stats/recipes/batch:
+    post:
+      tags: [Internal]
+      operationId: getRecipeStatsBatch
+      summary: Получить статистику рецептов
+      security:
+        - ServiceToken: []
+      description: Передайте viewer_id для персональных отметок пользователя.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [recipe_ids]
+              properties:
+                recipe_ids:
+                  type: array
+                  items:
+                    type: integer
+                    minimum: 1
+                    format: int64
+                viewer_id:
+                  type: [integer, 'null']
+                  minimum: 1
+                  format: int64
+            example:
+              recipe_ids: [1]
+              viewer_id: 1
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stats]
+                properties:
+                  stats:
+                    type: array
+                    items:
+                      type: object
+                      required: [recipe_id, likes_count, comments_count, is_liked, is_saved]
+                      properties:
+                        recipe_id:
+                          type: integer
+                          minimum: 1
+                          format: int64
+                        likes_count:
+                          type: integer
+                          minimum: 0
+                        comments_count:
+                          type: integer
+                          minimum: 0
+                        is_liked:
+                          type: boolean
+                        is_saved:
+                          type: boolean
+              example:
+                stats:
+                  - recipe_id: 1
+                    likes_count: 2
+                    comments_count: 1
+                    is_liked: true
+                    is_saved: false
+        '400':
+          $ref: ../openapi.yaml#/components/responses/BadRequest
+        '401':
+          $ref: '#/components/responses/ServiceUnauthorized'
+        '500':
+          $ref: ../openapi.yaml#/components/responses/InternalError
+
+  /internal/v1/stats/posts/batch:
+    post:
+      tags: [Internal]
+      operationId: getPostStatsBatch
+      summary: Получить статистику постов
+      security:
+        - ServiceToken: []
+      description: Передайте viewer_id для персональных отметок пользователя.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [post_ids]
+              properties:
+                post_ids:
+                  type: array
+                  items:
+                    type: integer
+                    minimum: 1
+                    format: int64
+                viewer_id:
+                  type: [integer, 'null']
+                  minimum: 1
+                  format: int64
+            example:
+              post_ids: [1]
+              viewer_id: 1
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stats]
+                properties:
+                  stats:
+                    type: array
+                    items:
+                      type: object
+                      required: [post_id, likes_count, comments_count, is_liked]
+                      properties:
+                        post_id:
+                          type: integer
+                          minimum: 1
+                          format: int64
+                        likes_count:
+                          type: integer
+                          minimum: 0
+                        comments_count:
+                          type: integer
+                          minimum: 0
+                        is_liked:
+                          type: boolean
+              example:
+                stats:
+                  - post_id: 1
+                    likes_count: 2
+                    comments_count: 1
+                    is_liked: true
+        '400':
+          $ref: ../openapi.yaml#/components/responses/BadRequest
+        '401':
+          $ref: '#/components/responses/ServiceUnauthorized'
+        '500':
+          $ref: ../openapi.yaml#/components/responses/InternalError
+
+components:
+  securitySchemes:
+    BearerAuth:
+      $ref: ../openapi.yaml#/components/securitySchemes/BearerAuth
+
+    ServiceToken:
+      type: apiKey
+      name: X-Service-Token
+      in: header
+      description: Служебное значение передаётся только внутри сети приложения.
+
+  responses:
+    ServiceUnauthorized:
+      description: Авторизация не пройдена.
+      content:
+        application/json:
+          schema:
+            $ref: ../openapi.yaml#/components/schemas/Error
+          example:
+            error:
+              code: UNAUTHORIZED
+              message: service token required
