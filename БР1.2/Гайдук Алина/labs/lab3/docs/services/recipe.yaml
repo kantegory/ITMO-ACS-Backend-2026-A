@@ -1,0 +1,219 @@
+openapi: 3.1.0
+info:
+  title: RecipeHub · Recipe Service
+  version: 1.0.0
+  description: Поиск, создание и редактирование рецептов. Прямой адрес сервиса доступен в сети приложения. Внутренние
+    операции требуют X-Service-Token и не проходят через Gateway. Для публичных запросов в Swagger UI выберите Gateway.
+servers:
+  - url: http://recipe-service:8080
+    description: Внутренняя сеть Docker Compose или Kubernetes
+  - url: http://localhost:8083
+    description: Запуск отдельного процесса Go
+tags:
+  - name: Recipe
+    description: Поиск, создание и редактирование рецептов.
+  - name: Internal
+    description: Межсервисный HTTP API. Внешним клиентам недоступен.
+
+paths:
+  /healthz:
+    get:
+      tags: [Recipe]
+      operationId: checkRecipeHealth
+      summary: Проверить доступность recipe-service
+      description: Отвечает сам HTTP-сервер. Проверка не обращается к зависимостям.
+      security: []
+      responses:
+        '200':
+          description: Процесс отвечает.
+          content:
+            application/json:
+              schema:
+                $ref: ../openapi.yaml#/components/schemas/Health
+              example:
+                status: ok
+                service: recipe-service
+
+  /api/v1/recipes:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1recipes
+
+  /api/v1/users/{id}/recipes:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1users~1{id}~1recipes
+
+  /api/v1/recipes/{id}:
+    $ref: ../openapi.yaml#/paths/~1api~1v1~1recipes~1{id}
+
+  /internal/v1/recipes/{id}/exists:
+    get:
+      tags: [Internal]
+      operationId: checkRecipeExists
+      summary: Проверить существование рецепта
+      security:
+        - ServiceToken: []
+      description: Если объект не найден, сервис возвращает 200 и exists=false.
+      parameters:
+        - $ref: ../openapi.yaml#/components/parameters/Id
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [exists]
+                properties:
+                  exists:
+                    type: boolean
+              example:
+                exists: true
+        '400':
+          $ref: ../openapi.yaml#/components/responses/BadId
+        '401':
+          $ref: '#/components/responses/ServiceUnauthorized'
+        '500':
+          $ref: ../openapi.yaml#/components/responses/InternalError
+
+  /internal/v1/recipes/{id}/brief:
+    get:
+      tags: [Internal]
+      operationId: getRecipeBrief
+      summary: Получить карточку рецепта
+      security:
+        - ServiceToken: []
+      parameters:
+        - $ref: ../openapi.yaml#/components/parameters/Id
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            application/json:
+              schema:
+                $ref: ../openapi.yaml#/components/schemas/RecipeBrief
+              example:
+                id: 1
+                title: Салат из томатов
+                cover_image_url: null
+                author_id: 1
+        '400':
+          $ref: ../openapi.yaml#/components/responses/BadId
+        '401':
+          $ref: '#/components/responses/ServiceUnauthorized'
+        '404':
+          $ref: ../openapi.yaml#/components/responses/NotFound
+        '500':
+          $ref: ../openapi.yaml#/components/responses/InternalError
+
+  /internal/v1/recipes/briefs/batch:
+    post:
+      tags: [Internal]
+      operationId: getRecipeBriefsBatch
+      summary: Загрузить карточки сохранённых рецептов
+      security:
+        - ServiceToken: []
+      description: До 500 ID за запрос. Порядок и повторы сохраняются. Превышение лимита даёт 400, отсутствие хотя
+        бы одного рецепта — 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids:
+                  type: array
+                  items:
+                    type: integer
+                    minimum: 1
+                    format: int64
+                  maxItems: 500
+            example:
+              ids: [1]
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [recipes]
+                properties:
+                  recipes:
+                    type: array
+                    items:
+                      $ref: ../openapi.yaml#/components/schemas/RecipeBrief
+              example:
+                recipes:
+                  - id: 1
+                    title: Салат из томатов
+                    cover_image_url: null
+                    author_id: 1
+        '400':
+          $ref: ../openapi.yaml#/components/responses/BadRequest
+        '401':
+          $ref: '#/components/responses/ServiceUnauthorized'
+        '404':
+          $ref: ../openapi.yaml#/components/responses/NotFound
+        '500':
+          $ref: ../openapi.yaml#/components/responses/InternalError
+
+  /internal/v1/authors/{userId}/recipe-count:
+    get:
+      tags: [Internal]
+      operationId: countAuthorRecipes
+      summary: Посчитать рецепты автора
+      security:
+        - ServiceToken: []
+      parameters:
+        - name: userId
+          in: path
+          description: Идентификатор автора.
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+            format: int64
+          example: 1
+      responses:
+        '200':
+          description: Результат операции.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [count]
+                properties:
+                  count:
+                    type: integer
+                    minimum: 0
+              example:
+                count: 3
+        '400':
+          $ref: ../openapi.yaml#/components/responses/BadId
+        '401':
+          $ref: '#/components/responses/ServiceUnauthorized'
+        '500':
+          $ref: ../openapi.yaml#/components/responses/InternalError
+
+components:
+  securitySchemes:
+    BearerAuth:
+      $ref: ../openapi.yaml#/components/securitySchemes/BearerAuth
+
+    ServiceToken:
+      type: apiKey
+      name: X-Service-Token
+      in: header
+      description: Служебное значение передаётся только внутри сети приложения.
+
+  responses:
+    ServiceUnauthorized:
+      description: Авторизация не пройдена.
+      content:
+        application/json:
+          schema:
+            $ref: ../openapi.yaml#/components/schemas/Error
+          example:
+            error:
+              code: UNAUTHORIZED
+              message: service token required

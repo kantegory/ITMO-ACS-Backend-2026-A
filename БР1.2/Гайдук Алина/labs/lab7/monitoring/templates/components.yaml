@@ -1,0 +1,121 @@
+{{- $configHash := include (print .Template.BasePath "/config.yaml") . | sha256sum }}
+{{- range $name, $component := .Values.components }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+spec:
+  replicas: 1
+  {{- if $component.storage }}
+  strategy:
+    type: Recreate
+  {{- end }}
+  selector:
+    matchLabels:
+      app: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app: {{ $name }}
+      annotations:
+        checksum/config: {{ $configHash }}
+    spec:
+      {{- if $component.serviceAccount }}
+      serviceAccountName: {{ $component.serviceAccount }}
+      {{- else }}
+      automountServiceAccountToken: false
+      {{- end }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+        {{- with $component.fsGroup }}
+        fsGroup: {{ . }}
+        fsGroupChangePolicy: OnRootMismatch
+        {{- end }}
+      containers:
+        - name: {{ $name }}
+          image: {{ $component.image | quote }}
+          ports:
+            - name: http
+              containerPort: {{ $component.port }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          {{- with $component.args }}
+          args:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $component.env }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          readinessProbe:
+            {{- if $component.readinessPath }}
+            httpGet:
+              path: {{ $component.readinessPath }}
+              port: http
+            {{- else }}
+            tcpSocket:
+              port: http
+            {{- end }}
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources:
+            {{- toYaml $component.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/recipehub-monitoring
+              readOnly: true
+            {{- with $component.dataPath }}
+            - name: data
+              mountPath: {{ . }}
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: recipehub-monitoring-config
+            items:
+              - {key: config.alloy, path: config.alloy}
+              - {key: prometheus.yml, path: prometheus/prometheus.yml}
+              - {key: availability.yml, path: prometheus/availability.yml}
+              - {key: blackbox.yml, path: blackbox.yml}
+              - {key: loki.yml, path: loki.yml}
+              - {key: grafana-prometheus.yml, path: grafana/provisioning/datasources/prometheus.yml}
+              - {key: grafana-loki.yml, path: grafana/provisioning/datasources/loki.yml}
+              - {key: grafana-dashboards.yml, path: grafana/provisioning/dashboards/recipehub.yml}
+              - {key: grafana-health.yml, path: grafana/provisioning/alerting/health.yml}
+              - {key: recipehub.json, path: grafana/dashboards/recipehub.json}
+        {{- if $component.storage }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $name }}-data
+        {{- end }}
+{{- if $component.service }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  selector:
+    app: {{ $name }}
+  ports:
+    - name: http
+      port: {{ $component.port }}
+      targetPort: http
+{{- end }}
+{{- if $component.storage }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ $component.storage }}
+{{- end }}
+{{- end }}

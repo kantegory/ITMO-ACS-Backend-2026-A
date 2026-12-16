@@ -1,0 +1,78 @@
+components:
+  grafana:
+    image: grafana/grafana:13.3.2
+    port: 3000
+    service: true
+    readinessPath: /api/health
+    storage: 1Gi
+    dataPath: /var/lib/grafana
+    fsGroup: 472
+    env:
+      - name: GF_PATHS_PROVISIONING
+        value: /etc/recipehub-monitoring/grafana/provisioning
+      - name: GF_USERS_ALLOW_SIGN_UP
+        value: "false"
+      - name: GF_SECURITY_ADMIN_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: recipehub-grafana
+            key: password
+    resources:
+      requests: {cpu: 100m, memory: 128Mi}
+      limits: {cpu: 750m, memory: 512Mi}
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    port: 9090
+    service: true
+    readinessPath: /-/ready
+    storage: 1Gi
+    dataPath: /prometheus
+    fsGroup: 65534
+    args:
+      - --config.file=/etc/recipehub-monitoring/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=512MB
+    resources:
+      requests: {cpu: 100m, memory: 128Mi}
+      limits: {cpu: 750m, memory: 512Mi}
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.30.0
+    port: 9115
+    service: true
+    args:
+      - --config.file=/etc/recipehub-monitoring/blackbox.yml
+    resources:
+      requests: {cpu: 20m, memory: 32Mi}
+      limits: {cpu: 200m, memory: 128Mi}
+  loki:
+    image: grafana/loki:3.7.11
+    port: 3100
+    service: true
+    readinessPath: /ready
+    storage: 2Gi
+    dataPath: /loki
+    fsGroup: 10001
+    args:
+      - -config.file=/etc/recipehub-monitoring/loki.yml
+    resources:
+      requests: {cpu: 100m, memory: 128Mi}
+      limits: {cpu: 750m, memory: 768Mi}
+  alloy:
+    image: grafana/alloy:v1.22.0
+    port: 12345
+    readinessPath: /-/ready
+    serviceAccount: recipehub-alloy
+    storage: 128Mi
+    dataPath: /var/lib/alloy
+    fsGroup: 65534
+    args:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy
+      - /etc/recipehub-monitoring/config.alloy
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {cpu: 250m, memory: 256Mi}
+
+nodeExporterImage: prom/node-exporter:v1.13.1
