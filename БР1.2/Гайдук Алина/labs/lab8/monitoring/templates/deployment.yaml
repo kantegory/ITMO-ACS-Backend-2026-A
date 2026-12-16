@@ -1,0 +1,108 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app: {{ .Release.Name }}
+      annotations:
+        config-hash: {{ include (print .Template.BasePath "/config.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: {{ .Release.Name }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: prometheus
+          image: {{ .Values.prometheusImage | quote }}
+          args:
+            - --config.file=/etc/recipehub/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time=3d
+            - --storage.tsdb.retention.size=512MB
+            - --web.listen-address=127.0.0.1:9090
+            - --web.enable-remote-write-receiver
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          securityContext:
+            runAsUser: 65534
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: config, mountPath: /etc/recipehub, readOnly: true}
+            - {name: metrics, mountPath: /var/run/kubelet, readOnly: true}
+            - {name: data, mountPath: /prometheus}
+          readinessProbe:
+            exec:
+              command: [wget, -q, -O, /dev/null, http://127.0.0.1:9090/-/ready]
+            periodSeconds: 10
+            timeoutSeconds: 3
+        - name: grafana
+          image: {{ .Values.grafanaImage | quote }}
+          env:
+            - {name: GF_PATHS_PROVISIONING, value: /etc/recipehub/provisioning}
+            - {name: GF_SERVER_HTTP_ADDR, value: "127.0.0.1"}
+            - {name: GF_AUTH_ANONYMOUS_ENABLED, value: "true"}
+            - {name: GF_AUTH_ANONYMOUS_ORG_ROLE, value: Viewer}
+            - {name: GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION, value: "true"}
+            - {name: GF_USERS_ALLOW_SIGN_UP, value: "false"}
+            - {name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH, value: /etc/recipehub/dashboards/load.json}
+          resources:
+            requests: {cpu: 100m, memory: 160Mi}
+            limits: {cpu: 600m, memory: 512Mi}
+          securityContext:
+            runAsUser: 472
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: config, mountPath: /etc/recipehub, readOnly: true}
+          readinessProbe:
+            exec:
+              command: [wget, -q, -O, /dev/null, http://127.0.0.1:3000/api/health]
+            periodSeconds: 10
+            timeoutSeconds: 3
+      volumes:
+        - name: config
+          configMap:
+            name: {{ .Release.Name }}
+            items:
+              - {key: prometheus.yml, path: prometheus.yml}
+              - {key: prometheus-source.yaml, path: provisioning/datasources/prometheus.yaml}
+              - {key: dashboards.yaml, path: provisioning/dashboards/recipehub.yaml}
+              - {key: load.json, path: dashboards/load.json}
+        - name: metrics
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - {key: ca.crt, path: ca.crt}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
