@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
+export PATH="$HOME/.local/bin:$PATH"
+
 REPO_DIR="/opt/yriy_project/ITMO-ACS-Backend-2026-A/БР1.2/Михайлов_Юрий/labs/lab7"
 CLUSTER_NAME="rental"
 BRANCH="hw8"
