@@ -1,5 +1,6 @@
 import cors from "cors";
 import express, { Request, Response } from "express";
+import { resolve } from "node:path";
 import { error, ok, parseJsonResponse } from "../common/http";
 
 const app = express();
@@ -19,6 +20,14 @@ const proxyJson = async (res: Response, response: globalThis.Response): Promise<
 
 app.get("/", (_req: Request, res: Response) => ok(res, { message: "Containerized Restaurant Booking API Gateway is running" }));
 app.get("/health", (_req: Request, res: Response) => ok(res, { service: "gateway", status: "ok" }));
+
+const docs = resolve(__dirname, "../../docs");
+const swaggerAssets = resolve(__dirname, "../../node_modules/swagger-ui-dist");
+app.get("/docs", (_req, res) => res.sendFile("index.html", { root: docs }));
+app.get("/docs/openapi.yaml", (_req, res) => res.sendFile("openapi.yaml", { root: docs }));
+for (const asset of ["swagger-ui.css", "swagger-ui-bundle.js"]) {
+  app.get(`/docs/${asset}`, (_req, res) => res.sendFile(asset, { root: swaggerAssets }));
+}
 
 app.post("/api/auth/register", async (req: Request, res: Response) =>
   proxyJson(res, await fetch(`${AUTH_SERVICE_URL}/auth/register`, {

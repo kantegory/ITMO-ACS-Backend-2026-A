@@ -30,4 +30,5 @@ FROM runtime AS notifications
 CMD ["node", "dist/services/notifications/index.js"]
 
 FROM runtime AS gateway
+COPY --chown=node:node docs ./docs
 CMD ["node", "dist/gateway/index.js"]
