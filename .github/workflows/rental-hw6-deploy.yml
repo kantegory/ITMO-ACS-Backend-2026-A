@@ -1,0 +1,87 @@
+name: Rental API deploy
+
+on:
+  push:
+    branches:
+      - hw6-deploy
+    paths:
+      - '.github/workflows/rental-hw6-deploy.yml'
+      - 'БР1.2/Недиков Михаил/homeworks/hw6/*.sh'
+      - 'БР1.2/Недиков Михаил/labs/lab3/**'
+      - 'БР1.2/Недиков Михаил/labs/lab4/docker-compose.server.yml'
+      - 'БР1.2/Недиков Михаил/labs/lab4/prepare-environment.sh'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: rental-hw6-vm
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'JusthackOne/ITMO-ACS-Backend-2026-A'
+    runs-on: ubuntu-latest
+    environment: rental-hw6
+    timeout-minutes: 25
+    env:
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+
+    steps:
+      - name: Checkout the pushed commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Package the deployment
+        run: |
+          student_dir='БР1.2/Недиков Михаил'
+          hw="$student_dir/homeworks/hw6"
+          bash -n "$hw/deploy.sh"
+          bash -n "$hw/check-api.sh"
+
+          bundle=$(mktemp -d)
+          git archive "HEAD:$student_dir/labs/lab3" \
+            user_service property_service booking_service engagement_service |
+            tar -xf - -C "$bundle"
+          cp "$student_dir/labs/lab4/docker-compose.server.yml" "$bundle/docker-compose.yml"
+          cp "$student_dir/labs/lab4/prepare-environment.sh" "$hw/deploy.sh" "$hw/check-api.sh" "$bundle/"
+          tar -czf "$RUNNER_TEMP/rental-release.tar.gz" -C "$bundle" .
+
+      - name: Build and deploy over SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          : "${DEPLOY_HOST:?}" "${DEPLOY_USER:?}" "${SSH_PRIVATE_KEY:?}" "${SSH_KNOWN_HOSTS:?}"
+          [[ $DEPLOY_HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+
+          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 \
+            -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+            -i "$ssh_dir/key" -- "$DEPLOY_USER@$DEPLOY_HOST" "
+              set -eu
+              umask 077
+              mkdir -p \"\$HOME/rental-hw6\"
+              release=\$(mktemp -d \"\$HOME/rental-hw6/release.XXXXXXXX\")
+              if ! tar -xzf - -C \"\$release\"; then
+                rm -rf -- \"\$release\"
+                exit 1
+              fi
+              cd \"\$release\"
+              exec bash deploy.sh '$GITHUB_SHA' '$DEPLOY_HOST'
+            " < "$RUNNER_TEMP/rental-release.tar.gz"
+
+      - name: Check the public API from the runner
+        run: |
+          bash 'БР1.2/Недиков Михаил/homeworks/hw6/check-api.sh' "http://$DEPLOY_HOST"
