@@ -1,0 +1,380 @@
+{
+  "info": {
+    "name": "Сервис рецептов · ДЗ9",
+    "description": "Запускайте всю коллекцию по порядку. Создаёт учебного пользователя и удаляет собственный рецепт. JWT и пароль существуют только во время прогона.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://90.156.214.237"
+    }
+  ],
+  "item": [
+    {
+      "name": "Доступность шлюза",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/health",
+        "description": "Шлюз возвращает состояние и версию развёртывания.",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Содержимое ответа\", () => { pm.expect(pm.response.json().status).to.eql(\"ok\"); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Регистрация",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/auth/register",
+        "description": "Каждый запуск создаёт отдельную учебную учётную запись.",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"{{login}}\",\n  \"password\": \"{{pass}}\",\n  \"email\": \"{{login}}@example.test\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.variables.set(\"login\", \"hw9_\"+pm.variables.replaceIn(\"{{$guid}}\").replace(/-/g,\"\"));",
+              "pm.variables.set(\"pass\", pm.variables.replaceIn(\"{{$guid}}\"));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Вход",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/auth/login",
+        "description": "JWT действует для последующих запросов коллекции.",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"{{login}}\",\n  \"password\": \"{{pass}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Содержимое ответа\", () => { pm.expect(pm.response.json().accessToken).to.be.a(\"string\").and.not.empty; });",
+              "pm.variables.set(\"jwt\",pm.response.json().accessToken);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Профиль",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/users/me",
+        "description": "Имя в ответе должно совпасть с именем нового пользователя.",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{jwt}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Содержимое ответа\", () => { pm.expect(pm.response.json().username).to.eql(pm.variables.get(\"login\")); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Создать рецепт",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/recipes",
+        "description": "Сохраняет ID только что созданного рецепта.",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{jwt}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"Блины для ДЗ9\",\n  \"description\": \"Пример для руководства\",\n  \"categoryId\": 1,\n  \"difficultyId\": 1,\n  \"cookingTimeMinutes\": 15,\n  \"servings\": 2,\n  \"ingredients\": [\n    {\n      \"ingredientId\": 1,\n      \"quantity\": 100,\n      \"unit\": \"г\"\n    }\n  ],\n  \"steps\": [\n    {\n      \"stepNumber\": 1,\n      \"description\": \"Смешать ингредиенты.\"\n    }\n  ],\n  \"media\": []\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+              "pm.test(\"Содержимое ответа\", () => { pm.expect(pm.response.json().id).to.exist; });",
+              "pm.variables.set(\"rid\",pm.response.json().id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Карточка без JWT",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/recipes/{{rid}}",
+        "description": "Запрос без заголовка Authorization проверяет контроль доступа.",
+        "header": []
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 401\", () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Прочитать рецепт",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/recipes/{{rid}}",
+        "description": "Проверяет название созданного рецепта.",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{jwt}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Содержимое ответа\", () => { pm.expect(pm.response.json().title).to.eql(\"Блины для ДЗ9\"); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Добавить комментарий",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/recipes/{{rid}}/comments",
+        "description": "Комментарий обрабатывает Interaction Service.",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{jwt}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"content\": \"Проверено в ДЗ9\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Комментарии",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/recipes/{{rid}}/comments",
+        "description": "Ищет свой комментарий среди результатов.",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{jwt}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+              "pm.test(\"Содержимое ответа\", () => { pm.expect(pm.response.json().items.map(x=>x.content)).to.include(\"Проверено в ДЗ9\"); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Поставить лайк",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/v1/recipes/{{rid}}/like",
+        "description": "Добавляет реакцию от имени текущего пользователя.",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{jwt}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Убрать лайк",
+      "request": {
+        "method": "DELETE",
+        "url": "{{baseUrl}}/api/v1/recipes/{{rid}}/like",
+        "description": "Удаляет свою реакцию.",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{jwt}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Удалить свой рецепт",
+      "request": {
+        "method": "DELETE",
+        "url": "{{baseUrl}}/api/v1/recipes/{{rid}}",
+        "description": "Использует ID из шага создания.",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{jwt}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Проверить удаление",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/recipes/{{rid}}",
+        "description": "Шлюз отвечает 404 на чтение удалённой карточки с действующим JWT.",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{jwt}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
