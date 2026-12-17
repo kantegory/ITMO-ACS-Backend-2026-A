@@ -1,0 +1,186 @@
+---
+- name: Развернуть сервис аренды на учебной ВМ
+  hosts: rental
+  become: true
+  vars:
+    rental_repository: https://github.com/JusthackOne/ITMO-ACS-Backend-2026-A.git
+    rental_lab3_revision: a89e783a112151fdb883655bff2ce9e35937be99
+    rental_lab4_revision: 6451b0d5b039ae99dab11dfebfe8c60acd5cb9ee
+    rental_labs_path: БР1.2/Недиков Михаил/labs
+    rental_root: /opt/rental-lab5
+    rental_app: "{{ rental_root }}/app"
+    rental_sources: "{{ rental_root }}/sources"
+    rental_server_name: "_"
+
+  tasks:
+    - name: Проверить версию ОС
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'Ubuntu'
+          - ansible_facts.distribution_version == '24.04'
+        fail_msg: Для этого плейбука нужна отдельная ВМ с Ubuntu 24.04 LTS.
+
+    - name: Установить системные пакеты
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - docker.io
+          - docker-compose-v2
+          - git
+          - nginx
+          - openssl
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Включить Docker и Nginx при загрузке ВМ
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop:
+        - docker
+        - nginx
+
+    - name: Создать каталоги развёртывания
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0750"
+      loop:
+        - "{{ rental_root }}"
+        - "{{ rental_app }}"
+        - "{{ rental_sources }}"
+
+    - name: Загрузить зафиксированные версии предыдущих работ
+      ansible.builtin.git:
+        repo: "{{ rental_repository }}"
+        dest: "{{ rental_sources }}/{{ item.lab }}"
+        version: "{{ item.revision }}"
+      loop:
+        - { lab: lab3, revision: "{{ rental_lab3_revision }}" }
+        - { lab: lab4, revision: "{{ rental_lab4_revision }}" }
+      loop_control:
+        label: "{{ item.lab }}"
+
+    - name: Извлечь исходный код микросервисов ЛР3
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          git archive {{ rental_lab3_revision | quote }}:{{ (rental_labs_path + '/lab3') | quote }} \
+            booking_service engagement_service property_service user_service |
+            tar -xf - -C {{ rental_app | quote }}
+          touch {{ (rental_app + "/.sources-" + rental_lab3_revision) | quote }}
+        executable: /bin/bash
+        chdir: "{{ rental_sources }}/lab3"
+        creates: "{{ rental_app }}/.sources-{{ rental_lab3_revision }}"
+
+    - name: Установить серверную конфигурацию Compose из ЛР4
+      ansible.builtin.copy:
+        src: "{{ rental_sources }}/lab4/{{ rental_labs_path }}/lab4/docker-compose.server.yml"
+        dest: "{{ rental_app }}/docker-compose.yml"
+        remote_src: true
+        mode: "0640"
+
+    - name: Подготовить окружение и пароли на ВМ
+      ansible.builtin.shell:
+        cmd: |
+          bash {{ (rental_sources + '/lab4/' + rental_labs_path + '/lab4/prepare-environment.sh') | quote }} {{ rental_app | quote }} &&
+            touch .environment-ready
+        chdir: "{{ rental_app }}"
+        creates: "{{ rental_app }}/.environment-ready"
+
+    - name: Ограничить доступ к файлам окружения
+      ansible.builtin.file:
+        path: "{{ rental_app }}/{{ item }}"
+        state: file
+        owner: root
+        group: root
+        mode: "0600"
+      loop:
+        - .rabbitmq.env
+        - user_service/.env
+        - property_service/.env
+        - booking_service/.env
+        - engagement_service/.env
+
+    - name: Проверить, какая версия приложения была развёрнута
+      ansible.builtin.stat:
+        path: "{{ rental_app }}/.deployed-{{ rental_lab3_revision }}"
+      register: rental_deployed
+
+    - name: Развернуть приложение, PostgreSQL и RabbitMQ
+      community.docker.docker_compose_v2:
+        project_src: "{{ rental_app }}"
+        project_name: rental-lab5
+        state: present
+        build: "{{ 'policy' if rental_deployed.stat.exists else 'always' }}"
+        wait: true
+        wait_timeout: 180
+
+    - name: Установить конфигурацию обратного прокси
+      ansible.builtin.template:
+        src: nginx.conf.j2
+        dest: /etc/nginx/sites-available/rental-lab5
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Применить настройки Nginx
+
+    - name: Включить сайт сервиса аренды
+      ansible.builtin.file:
+        src: /etc/nginx/sites-available/rental-lab5
+        dest: /etc/nginx/sites-enabled/rental-lab5
+        state: link
+      notify: Применить настройки Nginx
+
+    - name: Отключить стандартный сайт на учебной ВМ
+      ansible.builtin.file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+      notify: Применить настройки Nginx
+
+    - name: Применить изменения Nginx перед проверкой HTTP
+      ansible.builtin.meta: flush_handlers
+
+    - name: Проверить маршруты через Nginx
+      ansible.builtin.uri:
+        url: "http://127.0.0.1{{ item.path }}"
+        status_code: "{{ item.status }}"
+        use_proxy: false
+      register: rental_response
+      until: rental_response.status == item.status
+      retries: 20
+      delay: 3
+      loop:
+        - { path: /, status: 200 }
+        - { path: /docs/, status: 200 }
+        - { path: /api/properties, status: 200 }
+        - { path: /api/users/me, status: 401 }
+        - { path: /api/bookings/my, status: 401 }
+        - { path: /api/conversations, status: 401 }
+        - { path: /api/internal/properties/1, status: 404 }
+      loop_control:
+        label: "{{ item.path }} → HTTP {{ item.status }}"
+
+    - name: Зафиксировать успешно развёрнутую версию
+      ansible.builtin.copy:
+        content: "{{ rental_lab3_revision }}\n"
+        dest: "{{ rental_app }}/.deployed-{{ rental_lab3_revision }}"
+        owner: root
+        group: root
+        mode: "0640"
+
+  handlers:
+    - name: Проверить конфигурацию Nginx
+      ansible.builtin.command: nginx -t
+      changed_when: false
+      listen: Применить настройки Nginx
+
+    - name: Перечитать конфигурацию Nginx
+      ansible.builtin.systemd_service:
+        name: nginx
+        state: reloaded
+      listen: Применить настройки Nginx
