@@ -81,6 +81,13 @@ echo "===> [5/6] Применяем k8s-app.yaml"
 kubectl apply --validate=false -f k8s-app.yaml
 kubectl apply --validate=false -f k8s-monitoring.yaml
 
+kubectl set env deployment/grafana \
+  GF_SERVER_ROOT_URL="http://82.179.250.71:81/grafana/" \
+  GF_SERVER_SERVE_FROM_SUB_PATH="false"
+kubectl rollout restart deployment/grafana
+kubectl rollout status deployment/grafana
+
+
 echo "===> [5.5/6] Перезапускаем деплойменты, чтобы подхватился свежий образ"
 kubectl rollout restart deployment/auth-service
 kubectl rollout restart deployment/property-service
