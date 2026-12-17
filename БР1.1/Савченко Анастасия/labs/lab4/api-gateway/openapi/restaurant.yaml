@@ -1,0 +1,405 @@
+openapi: 3.1.0
+info:
+  title: Restaurant Service
+  version: 1.2.0
+  description: |
+    Рестораны, кухни, меню, столики и фотографии. Своя база `restaurant_db`, порт 8002.
+    Все эндпоинты публичные, токен не нужен.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: /
+    description: тот же хост, на котором открыт Swagger UI (API Gateway)
+tags:
+  - name: restaurants
+    description: каталог и карточка ресторана
+  - name: cuisines
+    description: справочник кухонь
+  - name: dishes
+    description: меню
+  - name: tables
+    description: столики
+  - name: photos
+    description: фотографии ресторана
+security: []
+paths:
+  /api/v1/cuisines:
+    get:
+      tags: [cuisines]
+      operationId: listCuisines
+      summary: Список кухонь
+      responses:
+        "200":
+          description: кухни
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Cuisine"
+  /api/v1/restaurants:
+    get:
+      tags: [restaurants]
+      operationId: listRestaurants
+      summary: Поиск ресторанов
+      description: Все фильтры необязательные и комбинируются через И.
+      parameters:
+        - name: city_name
+          in: query
+          schema: { type: string }
+          example: Санкт-Петербург
+        - name: cuisine_id
+          in: query
+          schema: { type: integer }
+        - name: cuisine_name
+          in: query
+          description: поиск по части названия, без учёта регистра
+          schema: { type: string }
+          example: итальянская
+        - name: price_tier
+          in: query
+          schema:
+            type: string
+            enum: [low, mid, high]
+        - name: search
+          in: query
+          description: поиск по части названия ресторана
+          schema: { type: string }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1, minimum: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 10, minimum: 1 }
+      responses:
+        "200":
+          description: страница результатов
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/RestaurantShort"
+                  pagination:
+                    $ref: "#/components/schemas/Pagination"
+  /api/v1/restaurants/{restaurant_id}:
+    parameters:
+      - $ref: "#/components/parameters/RestaurantId"
+    get:
+      tags: [restaurants]
+      operationId: getRestaurant
+      summary: Карточка ресторана
+      responses:
+        "200":
+          description: ресторан с кухнями и фото
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Restaurant"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/restaurants/{restaurant_id}/dishes:
+    parameters:
+      - $ref: "#/components/parameters/RestaurantId"
+    get:
+      tags: [dishes]
+      operationId: listDishes
+      summary: Меню ресторана
+      responses:
+        "200":
+          description: позиции меню
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/MenuItem"
+    post:
+      tags: [dishes]
+      operationId: createDish
+      summary: Добавить блюдо
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DishInput"
+      responses:
+        "201":
+          description: блюдо добавлено
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Dish"
+  /api/v1/dishes/{dish_id}:
+    parameters:
+      - name: dish_id
+        in: path
+        required: true
+        schema: { type: integer }
+        example: 1
+    patch:
+      tags: [dishes]
+      operationId: updateDish
+      summary: Изменить блюдо
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/DishInput"
+                - type: object
+                  properties:
+                    is_available:
+                      type: boolean
+      responses:
+        "200":
+          description: обновлённое блюдо
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Dish"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [dishes]
+      operationId: deleteDish
+      summary: Удалить блюдо
+      responses:
+        "204":
+          description: удалено
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/restaurants/{restaurant_id}/tables:
+    parameters:
+      - $ref: "#/components/parameters/RestaurantId"
+    get:
+      tags: [tables]
+      operationId: listTables
+      summary: Все столики ресторана
+      responses:
+        "200":
+          description: столики
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Table"
+  /api/v1/restaurants/{restaurant_id}/tables/available:
+    parameters:
+      - $ref: "#/components/parameters/RestaurantId"
+    get:
+      tags: [tables]
+      operationId: listAvailableTables
+      summary: Свободные столики
+      description: |
+        Фильтрует по флагу `is_available` и вместимости. Занятость по времени
+        здесь не проверяется: пересечение броней проверяет booking-service при создании брони.
+      parameters:
+        - name: party_size
+          in: query
+          schema: { type: integer, minimum: 1 }
+          example: 2
+      responses:
+        "200":
+          description: подходящие столики
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Table"
+  /api/v1/restaurants/{restaurant_id}/photos:
+    parameters:
+      - $ref: "#/components/parameters/RestaurantId"
+    get:
+      tags: [photos]
+      operationId: listPhotos
+      summary: Фотографии ресторана
+      responses:
+        "200":
+          description: фото
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Photo"
+    post:
+      tags: [photos]
+      operationId: addPhoto
+      summary: Добавить фото
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [photo_url]
+              properties:
+                photo_url:
+                  type: string
+                  format: uri
+                  example: https://storage.yandexcloud.net/photos/1.jpg
+                is_main:
+                  type: boolean
+                  example: true
+                alt_text:
+                  type: string
+                  example: Зал на втором этаже
+      responses:
+        "201":
+          description: фото добавлено
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Photo"
+  /api/v1/photos/{photo_id}:
+    parameters:
+      - name: photo_id
+        in: path
+        required: true
+        schema: { type: integer }
+        example: 1
+    delete:
+      tags: [photos]
+      operationId: deletePhoto
+      summary: Удалить фото
+      responses:
+        "204":
+          description: удалено
+        "404":
+          $ref: "#/components/responses/NotFound"
+components:
+  parameters:
+    RestaurantId:
+      name: restaurant_id
+      in: path
+      required: true
+      schema: { type: integer }
+      example: 1
+  schemas:
+    Cuisine:
+      type: object
+      properties:
+        cuisine_id: { type: integer, example: 1 }
+        cuisine_name: { type: string, example: итальянская }
+    Pagination:
+      type: object
+      properties:
+        page: { type: integer, example: 1 }
+        limit: { type: integer, example: 10 }
+        total: { type: integer, example: 3 }
+        pages: { type: integer, example: 1 }
+    RestaurantShort:
+      type: object
+      properties:
+        restaurant_id: { type: integer, example: 1 }
+        name: { type: string, example: Trattoria Roma }
+        city_name: { type: string, example: Санкт-Петербург }
+        price_tier: { type: string, enum: [low, mid, high], example: mid }
+        main_photo_url: { type: [string, "null"], example: null }
+        rating_avg:
+          type: number
+          description: пока всегда 0, рейтинг считает booking-service и в каталог не подтягивается
+          example: 0
+        reviews_count: { type: integer, example: 0 }
+        cuisines:
+          type: array
+          items:
+            $ref: "#/components/schemas/Cuisine"
+    Restaurant:
+      allOf:
+        - $ref: "#/components/schemas/RestaurantShort"
+        - type: object
+          properties:
+            info: { type: [string, "null"], example: Паста ручной работы и дровяная печь }
+            street_address: { type: string, example: "Невский пр., 10" }
+            latitude: { type: [string, "null"], example: "59.9356000" }
+            longitude: { type: [string, "null"], example: "30.3176000" }
+            photos:
+              type: array
+              items:
+                $ref: "#/components/schemas/Photo"
+            created_at: { type: string, format: date-time }
+    MenuItem:
+      type: object
+      description: строка таблицы menu_item как есть
+      properties:
+        menu_item_id: { type: integer, example: 1 }
+        restaurant_id: { type: integer, example: 1 }
+        item_name: { type: string, example: Карбонара }
+        details: { type: [string, "null"] }
+        cost: { type: string, example: "690.00" }
+        category_type: { type: string, example: main }
+        in_stock: { type: boolean, example: true }
+        image_url: { type: [string, "null"] }
+    DishInput:
+      type: object
+      properties:
+        dish_name: { type: string, example: Тирамису }
+        price: { type: number, example: 450 }
+        category: { type: string, example: dessert }
+    Dish:
+      type: object
+      properties:
+        dish_id: { type: integer, example: 7 }
+        dish_name: { type: string, example: Тирамису }
+        price: { type: [number, string], example: 450 }
+        category: { type: string, example: dessert }
+        is_available: { type: boolean, example: true }
+    Table:
+      type: object
+      properties:
+        table_id: { type: integer, example: 1 }
+        restaurant_id: { type: integer, example: 1 }
+        table_num: { type: string, example: A1 }
+        capacity: { type: integer, example: 4 }
+        is_available: { type: boolean, example: true }
+        area: { type: [string, "null"], example: зал }
+    Photo:
+      type: object
+      properties:
+        photo_id: { type: integer, example: 1 }
+        photo_url: { type: string, example: https://storage.yandexcloud.net/photos/1.jpg }
+        is_main: { type: boolean, example: true }
+        alt_text: { type: [string, "null"], example: Зал на втором этаже }
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string, example: NOT_FOUND }
+            message: { type: string, example: не найден }
+            status: { type: integer, example: 404 }
+  responses:
+    NotFound:
+      description: не найдено
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: { code: NOT_FOUND, message: не найден, status: 404 }

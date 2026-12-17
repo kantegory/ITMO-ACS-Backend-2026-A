@@ -1,0 +1,116 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: booking
+  namespace: restaurant-booking
+  labels:
+    app: booking
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app: booking
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: booking
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: booking
+      containers:
+        - name: booking
+          image: booking
+          ports:
+            - containerPort: 8003
+          envFrom:
+            - configMapRef:
+                name: db-config
+          env:
+            - name: DB_NAME
+              value: "booking_db"
+            - name: AUTH_URL
+              value: "http://auth:8001"
+            - name: RESTAURANT_URL
+              value: "http://restaurant:8002"
+            - name: DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: db
+                  key: host
+            - name: DB_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: db
+                  key: password
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: jwt
+                  key: secret
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "10"]
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8003
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8003
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: yandex-ca
+              mountPath: /etc/yandex
+              readOnly: true
+      volumes:
+        - name: yandex-ca
+          configMap:
+            name: yandex-ca
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: booking
+  namespace: restaurant-booking
+spec:
+  selector:
+    app: booking
+  ports:
+    - port: 8003
+      targetPort: 8003
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: booking
+  namespace: restaurant-booking
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: booking

@@ -1,0 +1,50 @@
+- name: Копирование кода приложения
+  ansible.posix.synchronize:
+    src: "{{ app_src }}"
+    dest: "{{ app_dir }}/"
+    delete: true
+    owner: false
+    group: false
+    rsync_opts:
+      - "--chmod=D755,F644"
+      - "--exclude=.env"
+      - "--exclude=node_modules"
+      - "--exclude=dist"
+      - "--exclude=*.pdf"
+  register: app_code
+
+- name: Владелец файлов приложения
+  ansible.builtin.file:
+    path: "{{ app_dir }}"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    recurse: true
+
+- name: Файл .env с секретами
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ app_dir }}/.env"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0600"
+  register: app_env
+
+- name: Сборка и запуск контейнеров
+  community.docker.docker_compose_v2:
+    project_src: "{{ app_dir }}"
+    build: "{{ 'always' if app_code.changed else 'policy' }}"
+    recreate: "{{ 'always' if app_env.changed else 'auto' }}"
+    remove_orphans: true
+
+- name: Проверка через nginx
+  ansible.builtin.uri:
+    url: http://127.0.0.1/health
+    return_content: true
+  register: health
+  until: health.status == 200
+  retries: 30
+  delay: 3
+
+- name: Ответ приложения
+  ansible.builtin.debug:
+    var: health.json
