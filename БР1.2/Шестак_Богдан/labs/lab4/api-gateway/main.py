@@ -44,23 +44,19 @@ async def docs():
     from fastapi.openapi.docs import get_swagger_ui_html
     return get_swagger_ui_html(openapi_url="/openapi.json", title=app.title)
 
-# Order matters — more specific prefixes first
 ROUTES = [
     ("/auth",         AUTH_SERVICE),
     ("/users",        AUTH_SERVICE),
     ("/skills",       VACANCY_SERVICE),
     ("/companies",    VACANCY_SERVICE),
-    ("/vacancies",    VACANCY_SERVICE),    # /vacancies/{id}/apply and /vacancies/{id}/applications → app-service handled below
-    ("/resumes",      RESUME_SERVICE),
+    ("/vacancies",    VACANCY_SERVICE),    
     ("/applications", APP_SERVICE),
 ]
 
-# Routes that belong to application-service despite /vacancies prefix
 APP_SERVICE_PATTERNS = ["/apply", "/applications"]
 
 
 def resolve(path: str) -> str:
-    # application-service handles /vacancies/{id}/apply and /vacancies/{id}/applications
     if path.startswith("/vacancies/"):
         for pattern in APP_SERVICE_PATTERNS:
             if pattern in path:

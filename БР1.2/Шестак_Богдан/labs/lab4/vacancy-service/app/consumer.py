@@ -23,7 +23,6 @@ async def handle_application_created(payload: dict):
         f"[vacancy-service] New application received: "
         f"vacancy_id={vacancy_id}, applicant_id={applicant_id}"
     )
-    # Example: mark vacancy as having recent activity
     db: Session = SessionLocal()
     try:
         vacancy = db.query(Vacancy).filter(Vacancy.id == vacancy_id).first()
@@ -44,7 +43,6 @@ async def start_consumer():
             EXCHANGE_NAME, aio_pika.ExchangeType.TOPIC, durable=True
         )
 
-        # Queue for this service
         queue = await channel.declare_queue(
             "vacancy_service_queue", durable=True
         )
