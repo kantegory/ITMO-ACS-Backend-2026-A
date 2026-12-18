@@ -1,0 +1,33 @@
+---
+- name: Create monitoring directory
+  ansible.builtin.file:
+    path: /opt/backend-monitoring
+    state: directory
+    mode: "0755"
+
+- name: Copy monitoring configuration
+  ansible.builtin.copy:
+    src: stack/
+    dest: /opt/backend-monitoring/
+    mode: preserve
+  notify: Restart monitoring stack
+
+- name: Check shared application network
+  ansible.builtin.command: docker network inspect fitness-network
+  register: fitness_network
+  changed_when: false
+  failed_when: false
+
+- name: Create shared application network
+  ansible.builtin.command: docker network create fitness-network
+  when: fitness_network.rc != 0
+  changed_when: true
+
+- name: Start monitoring stack
+  ansible.builtin.command:
+    cmd: docker compose up -d
+    chdir: /opt/backend-monitoring
+  environment:
+    COMPOSE_PARALLEL_LIMIT: "1"
+  register: monitoring_compose
+  changed_when: "'Started' in monitoring_compose.stderr or 'Created' in monitoring_compose.stderr"
