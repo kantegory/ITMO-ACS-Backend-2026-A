@@ -5,14 +5,14 @@ export PATH="$HOME/.local/bin:$PATH"
 
 REPO_DIR="/opt/yriy_project/ITMO-ACS-Backend-2026-A/БР1.2/Михайлов_Юрий/labs/lab8"
 CLUSTER_NAME="rental"
-BRANCH="hw8"
+BRANCH="lab8"
 TAG="${1:-local}"
 ROLLOUT_TIMEOUT="600s"
 
 cd "$REPO_DIR"
 
-git fetch origin hw8
-git reset --hard origin/hw8
+git fetch origin lab8
+git reset --hard origin/lab8
 
 # 0. Кластер: если нет — создаём, если есть но не отвечает — стартуем
 echo "===> [0/6] Проверяем кластер '$CLUSTER_NAME'"
