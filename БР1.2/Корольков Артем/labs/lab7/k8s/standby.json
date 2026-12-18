@@ -1,0 +1,24 @@
+{"apiVersion":"v1","kind":"List","items":[
+  {"apiVersion":"v1","kind":"Service","metadata":{"name":"postgres-standby","namespace":"restaurant"},"spec":{"selector":{"app":"pg-standby"},"ports":[{"port":5432,"targetPort":5432}]}},
+  {"apiVersion":"apps/v1","kind":"StatefulSet","metadata":{"name":"pg-standby","namespace":"restaurant"},"spec":{"replicas":1,"selector":{"matchLabels":{"app":"pg-standby"}},"template":{"metadata":{"labels":{"app":"pg-standby"}},"spec":{"containers":[{
+    "name":"postgres","image":"postgres:17-bookworm","ports":[{"containerPort":5432}],
+    "resources":{"requests":{"cpu":"75m","memory":"128Mi"},"limits":{"memory":"384Mi"}},
+    "env":[
+      {"name":"PGDATA","value":"/var/lib/postgresql/data/pgdata"},
+      {"name":"POSTGRES_PASSWORD","valueFrom":{"secretKeyRef":{"name":"restaurant-config","key":"POSTGRES_PASSWORD"}}}
+    ],
+    "args":["postgres","-c","hot_standby=on","-c","shared_buffers=64MB","-c","max_connections=30"],
+    "volumeMounts":[{"name":"data","mountPath":"/var/lib/postgresql/data"}],
+    "startupProbe":{"tcpSocket":{"port":5432},"periodSeconds":5,"failureThreshold":60},
+    "readinessProbe":{"tcpSocket":{"port":5432},"periodSeconds":5,"timeoutSeconds":3}
+  }],"initContainers":[{
+    "name":"basebackup","image":"postgres:17-bookworm",
+    "command":["bash","-ec","set -eu\nbase=/var/lib/postgresql/data\npass=\"$base/replication.pgpass\"\numask 077\nprintf 'postgres-primary:5432:*:replicator:%s\\n' \"$REPLICATION_PASSWORD\" > \"$pass\"\nchown postgres:postgres \"$pass\"\nchmod 600 \"$pass\"\nif test -s \"$PGDATA/PG_VERSION\"; then\n  exit 0\nfi\nwork=$(mktemp -d \"$base/.basebackup.XXXXXX\")\nchown postgres:postgres \"$work\"\ntrap 'rm -rf -- \"$work\"' EXIT\ngosu postgres pg_basebackup -R -X stream -D \"$work\" \\\n  -d \"host=postgres-primary port=5432 user=replicator application_name=lab7-standby passfile=$pass\"\nmv -- \"$work\" \"$PGDATA\"\n"],
+    "env":[
+      {"name":"PGDATA","value":"/var/lib/postgresql/data/pgdata"},
+      {"name":"REPLICATION_PASSWORD","valueFrom":{"secretKeyRef":{"name":"restaurant-config","key":"REPLICATION_PASSWORD"}}}
+    ],
+    "resources":{"requests":{"cpu":"50m","memory":"64Mi"},"limits":{"memory":"256Mi"}},
+    "volumeMounts":[{"name":"data","mountPath":"/var/lib/postgresql/data"}]
+  }]}},"serviceName":"postgres-standby","volumeClaimTemplates":[{"metadata":{"name":"data"},"spec":{"storageClassName":"local-path","accessModes":["ReadWriteOnce"],"resources":{"requests":{"storage":"3Gi"}}}}]}}
+]}

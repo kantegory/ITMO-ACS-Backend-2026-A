@@ -1,0 +1,42 @@
+{"apiVersion":"v1","kind":"List","items":[
+  {"apiVersion":"v1","kind":"ServiceAccount","metadata":{"name":"prometheus","namespace":"restaurant"}},
+  {"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"restaurant-lab7-reader"},"rules":[{"apiGroups":[""],"resources":["nodes"],"verbs":["get","list","watch"]},{"apiGroups":[""],"resources":["nodes/metrics"],"verbs":["get"]}]},
+  {"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRoleBinding","metadata":{"name":"restaurant-lab7-reader"},"roleRef":{"apiGroup":"rbac.authorization.k8s.io","kind":"ClusterRole","name":"restaurant-lab7-reader"},"subjects":[{"kind":"ServiceAccount","name":"prometheus","namespace":"restaurant"}]},
+  {"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"prom-config","namespace":"restaurant"},"data":{"prometheus.yml":"global:\n  scrape_interval: 30s\nscrape_configs:\n  - job_name: kubelet-cadvisor\n    scheme: https\n    metrics_path: /metrics/cadvisor\n    authorization:\n      credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token\n    tls_config:\n      insecure_skip_verify: true\n    kubernetes_sd_configs:\n      - role: node\n    relabel_configs:\n      - source_labels: [__meta_kubernetes_node_name]\n        target_label: node\n"}},
+  {"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"loki-config","namespace":"restaurant"},"data":{"loki.yml":"auth_enabled: false\nserver:\n  http_listen_port: 3100\ncommon:\n  instance_addr: 127.0.0.1\n  path_prefix: /loki\n  replication_factor: 1\n  ring:\n    kvstore:\n      store: inmemory\n  storage:\n    filesystem:\n      chunks_directory: /loki/chunks\n      rules_directory: /loki/rules\ningester:\n  wal:\n    dir: /loki/wal\nschema_config:\n  configs:\n    - from: 2024-01-01\n      store: tsdb\n      object_store: filesystem\n      schema: v13\n      index:\n        prefix: index_\n        period: 24h\n"}},
+  {"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"alloy-config","namespace":"restaurant"},"data":{"config.alloy":"local.file_match \"pods\" {\n  path_targets = [{\"__path__\" = \"/var/log/pods/*/*/*.log\", \"job\" = \"k3s\"}]\n}\nloki.source.file \"pods\" {\n  targets = local.file_match.pods.targets\n  forward_to = [loki.process.cri.receiver]\n}\nloki.process \"cri\" {\n  stage.cri {}\n  forward_to = [loki.write.loki.receiver]\n}\nloki.write \"loki\" {\n  endpoint {\n    url = \"http://loki:3100/loki/api/v1/push\"\n  }\n}\n"}},
+  {"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"grafana-sources","namespace":"restaurant"},"data":{"sources.yml":"apiVersion: 1\ndatasources:\n  - name: Prometheus\n    type: prometheus\n    access: proxy\n    url: http://prometheus:9090\n    isDefault: true\n  - name: Loki\n    type: loki\n    access: proxy\n    url: http://loki:3100\n"}},
+  {"apiVersion":"v1","kind":"Service","metadata":{"name":"prometheus","namespace":"restaurant"},"spec":{"selector":{"app":"prometheus"},"ports":[{"port":9090,"targetPort":9090}]}},
+  {"apiVersion":"v1","kind":"Service","metadata":{"name":"loki","namespace":"restaurant"},"spec":{"selector":{"app":"loki"},"ports":[{"port":3100,"targetPort":3100}]}},
+  {"apiVersion":"v1","kind":"Service","metadata":{"name":"grafana","namespace":"restaurant"},"spec":{"selector":{"app":"grafana"},"ports":[{"port":3000,"targetPort":3000}]}},
+  {"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"prometheus","namespace":"restaurant"},"spec":{"replicas":1,"selector":{"matchLabels":{"app":"prometheus"}},"template":{"metadata":{"labels":{"app":"prometheus"}},"spec":{"containers":[{
+    "name":"prometheus","image":"prom/prometheus:v3.3.0","ports":[{"containerPort":9090}],
+    "resources":{"requests":{"cpu":"35m","memory":"96Mi"},"limits":{"memory":"324Mi"}},
+    "args":["--config.file=/cfg/prometheus.yml","--storage.tsdb.path=/prometheus","--storage.tsdb.retention.time=6h","--storage.tsdb.retention.size=300MB"],
+    "volumeMounts":[{"name":"prom-config","mountPath":"/cfg","readOnly":true},{"name":"data","mountPath":"/prometheus"}],
+    "startupProbe":{"httpGet":{"path":"/-/ready","port":9090},"periodSeconds":5,"failureThreshold":60},
+    "readinessProbe":{"httpGet":{"path":"/-/ready","port":9090},"periodSeconds":5,"timeoutSeconds":3}
+  }],"serviceAccountName":"prometheus","securityContext":{"fsGroup":65534},"volumes":[{"name":"prom-config","configMap":{"name":"prom-config","defaultMode":420}},{"name":"data","emptyDir":{"sizeLimit":"512Mi"}}]}}}},
+  {"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"loki","namespace":"restaurant"},"spec":{"replicas":1,"selector":{"matchLabels":{"app":"loki"}},"template":{"metadata":{"labels":{"app":"loki"}},"spec":{"containers":[{
+    "name":"loki","image":"grafana/loki:3.5.0","ports":[{"containerPort":3100}],
+    "resources":{"requests":{"cpu":"40m","memory":"128Mi"},"limits":{"memory":"400Mi"}},
+    "args":["-config.file=/cfg/loki.yml"],
+    "volumeMounts":[{"name":"loki-config","mountPath":"/cfg","readOnly":true},{"name":"data","mountPath":"/loki"}],
+    "startupProbe":{"httpGet":{"path":"/ready","port":3100},"periodSeconds":5,"failureThreshold":60},
+    "readinessProbe":{"httpGet":{"path":"/ready","port":3100},"periodSeconds":5,"timeoutSeconds":3}
+  }],"securityContext":{"fsGroup":10001},"volumes":[{"name":"loki-config","configMap":{"name":"loki-config","defaultMode":420}},{"name":"data","emptyDir":{"sizeLimit":"1Gi"}}]}}}},
+  {"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"alloy","namespace":"restaurant"},"spec":{"replicas":1,"selector":{"matchLabels":{"app":"alloy"}},"template":{"metadata":{"labels":{"app":"alloy"}},"spec":{"containers":[{
+    "name":"alloy","image":"grafana/alloy:v1.8.3","ports":[{"containerPort":12345}],
+    "resources":{"requests":{"cpu":"25m","memory":"64Mi"},"limits":{"memory":"224Mi"}},
+    "args":["run","--storage.path=/tmp/alloy","/cfg/config.alloy"],
+    "volumeMounts":[{"name":"alloy-config","mountPath":"/cfg","readOnly":true},{"name":"pod-logs","mountPath":"/var/log/pods","readOnly":true}]
+  }],"volumes":[{"name":"alloy-config","configMap":{"name":"alloy-config","defaultMode":420}},{"name":"pod-logs","hostPath":{"path":"/var/log/pods","type":"Directory"}}]}}}},
+  {"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"grafana","namespace":"restaurant"},"spec":{"replicas":1,"selector":{"matchLabels":{"app":"grafana"}},"template":{"metadata":{"labels":{"app":"grafana"}},"spec":{"containers":[{
+    "name":"grafana","image":"grafana/grafana:11.6.0","ports":[{"containerPort":3000}],
+    "resources":{"requests":{"cpu":"40m","memory":"96Mi"},"limits":{"memory":"320Mi"}},
+    "env":[{"name":"GF_SECURITY_ADMIN_PASSWORD","valueFrom":{"secretKeyRef":{"name":"grafana-admin","key":"password"}}}],
+    "volumeMounts":[{"name":"grafana-sources","mountPath":"/etc/grafana/provisioning/datasources","readOnly":true},{"name":"data","mountPath":"/var/lib/grafana"}],
+    "startupProbe":{"httpGet":{"path":"/api/health","port":3000},"periodSeconds":5,"failureThreshold":60},
+    "readinessProbe":{"httpGet":{"path":"/api/health","port":3000},"periodSeconds":5,"timeoutSeconds":3}
+  }],"securityContext":{"fsGroup":472},"volumes":[{"name":"grafana-sources","configMap":{"name":"grafana-sources","defaultMode":420}},{"name":"data","emptyDir":{"sizeLimit":"512Mi"}}]}}}}
+]}

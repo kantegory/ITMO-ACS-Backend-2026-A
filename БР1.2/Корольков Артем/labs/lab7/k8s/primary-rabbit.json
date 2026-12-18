@@ -1,0 +1,35 @@
+{"apiVersion":"v1","kind":"List","items":[
+  {"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"pg-init","namespace":"restaurant"},"data":{"01-init.sh":"#!/usr/bin/env bash\nset -euo pipefail\npsql -v ON_ERROR_STOP=1 --username postgres --dbname postgres <<'SQL'\n\\getenv replication_password REPLICATION_PASSWORD\n\\getenv auth_password AUTH_DB_PASSWORD\n\\getenv restaurant_password RESTAURANT_DB_PASSWORD\n\\getenv reservation_password RESERVATION_DB_PASSWORD\nCREATE ROLE replicator WITH LOGIN REPLICATION PASSWORD :'replication_password';\nCREATE ROLE auth_app WITH LOGIN PASSWORD :'auth_password';\nCREATE ROLE restaurant_app WITH LOGIN PASSWORD :'restaurant_password';\nCREATE ROLE reservation_app WITH LOGIN PASSWORD :'reservation_password';\nCREATE DATABASE auth OWNER auth_app;\nCREATE DATABASE restaurant OWNER restaurant_app;\nCREATE DATABASE reservation OWNER reservation_app;\nREVOKE CONNECT ON DATABASE auth FROM PUBLIC;\nREVOKE CONNECT ON DATABASE restaurant FROM PUBLIC;\nREVOKE CONNECT ON DATABASE reservation FROM PUBLIC;\nSQL\nprintf '\\nhost replication replicator 10.42.0.0/16 scram-sha-256\\n' >> \"$PGDATA/pg_hba.conf\"\n"}},
+  {"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"rabbit-tuning","namespace":"restaurant"},"data":{"20-memory.conf":"vm_memory_high_watermark.absolute = 384MiB\n"}},
+  {"apiVersion":"v1","kind":"Service","metadata":{"name":"postgres-primary","namespace":"restaurant"},"spec":{"selector":{"app":"pg-primary"},"ports":[{"port":5432,"targetPort":5432}]}},
+  {"apiVersion":"v1","kind":"Service","metadata":{"name":"postgres-rw","namespace":"restaurant"},"spec":{"selector":{"app":"pg-primary"},"ports":[{"port":5432,"targetPort":5432}]}},
+  {"apiVersion":"v1","kind":"Service","metadata":{"name":"rabbitmq-nodes","namespace":"restaurant"},"spec":{"selector":{"app":"rabbitmq"},"ports":[{"port":5672,"targetPort":5672}],"clusterIP":"None"}},
+  {"apiVersion":"v1","kind":"Service","metadata":{"name":"rabbitmq","namespace":"restaurant"},"spec":{"selector":{"app":"rabbitmq"},"ports":[{"port":5672,"targetPort":5672}]}},
+  {"apiVersion":"apps/v1","kind":"StatefulSet","metadata":{"name":"pg-primary","namespace":"restaurant"},"spec":{"replicas":1,"selector":{"matchLabels":{"app":"pg-primary"}},"template":{"metadata":{"labels":{"app":"pg-primary"}},"spec":{"containers":[{
+    "name":"postgres","image":"postgres:17-bookworm","ports":[{"containerPort":5432}],
+    "resources":{"requests":{"cpu":"100m","memory":"192Mi"},"limits":{"memory":"448Mi"}},
+    "env":[
+      {"name":"PGDATA","value":"/var/lib/postgresql/data/pgdata"},
+      {"name":"POSTGRES_PASSWORD","valueFrom":{"secretKeyRef":{"name":"restaurant-config","key":"POSTGRES_PASSWORD"}}},
+      {"name":"REPLICATION_PASSWORD","valueFrom":{"secretKeyRef":{"name":"restaurant-config","key":"REPLICATION_PASSWORD"}}},
+      {"name":"AUTH_DB_PASSWORD","valueFrom":{"secretKeyRef":{"name":"restaurant-config","key":"AUTH_DB_PASSWORD"}}},
+      {"name":"RESTAURANT_DB_PASSWORD","valueFrom":{"secretKeyRef":{"name":"restaurant-config","key":"RESTAURANT_DB_PASSWORD"}}},
+      {"name":"RESERVATION_DB_PASSWORD","valueFrom":{"secretKeyRef":{"name":"restaurant-config","key":"RESERVATION_DB_PASSWORD"}}}
+    ],
+    "args":["postgres","-c","wal_level=replica","-c","max_wal_senders=5","-c","wal_keep_size=128MB","-c","max_wal_size=256MB","-c","shared_buffers=64MB","-c","max_connections=30"],
+    "volumeMounts":[{"name":"data","mountPath":"/var/lib/postgresql/data"},{"name":"pg-init","mountPath":"/docker-entrypoint-initdb.d"}],
+    "startupProbe":{"tcpSocket":{"port":5432},"periodSeconds":5,"failureThreshold":60},
+    "readinessProbe":{"tcpSocket":{"port":5432},"periodSeconds":5,"timeoutSeconds":3}
+  }],"volumes":[{"name":"pg-init","configMap":{"name":"pg-init","defaultMode":493}}]}},"serviceName":"postgres-primary","volumeClaimTemplates":[{"metadata":{"name":"data"},"spec":{"storageClassName":"local-path","accessModes":["ReadWriteOnce"],"resources":{"requests":{"storage":"3Gi"}}}}]}},
+  {"apiVersion":"apps/v1","kind":"StatefulSet","metadata":{"name":"rabbitmq","namespace":"restaurant"},"spec":{"replicas":1,"selector":{"matchLabels":{"app":"rabbitmq"}},"template":{"metadata":{"labels":{"app":"rabbitmq"}},"spec":{"containers":[{
+    "name":"rabbitmq","image":"rabbitmq:3.13-management-alpine","ports":[{"containerPort":5672}],
+    "resources":{"requests":{"cpu":"100m","memory":"256Mi"},"limits":{"memory":"640Mi"}},
+    "env":[
+      {"name":"RABBITMQ_DEFAULT_USER","valueFrom":{"secretKeyRef":{"name":"restaurant-config","key":"RABBITMQ_DEFAULT_USER"}}},
+      {"name":"RABBITMQ_DEFAULT_PASS","valueFrom":{"secretKeyRef":{"name":"restaurant-config","key":"RABBITMQ_DEFAULT_PASS"}}}
+    ],
+    "volumeMounts":[{"name":"data","mountPath":"/var/lib/rabbitmq"},{"name":"rabbit-tuning","mountPath":"/etc/rabbitmq/conf.d/20-memory.conf","subPath":"20-memory.conf","readOnly":true}],
+    "startupProbe":{"tcpSocket":{"port":5672},"periodSeconds":5,"failureThreshold":60},
+    "readinessProbe":{"tcpSocket":{"port":5672},"periodSeconds":5,"timeoutSeconds":3}
+  }],"volumes":[{"name":"rabbit-tuning","configMap":{"name":"rabbit-tuning","defaultMode":420}}]}},"serviceName":"rabbitmq-nodes","volumeClaimTemplates":[{"metadata":{"name":"data"},"spec":{"storageClassName":"local-path","accessModes":["ReadWriteOnce"],"resources":{"requests":{"storage":"2Gi"}}}}]}}
+]}
