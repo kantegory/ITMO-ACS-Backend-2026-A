@@ -38,7 +38,6 @@ function validJson(response) {
     }
 }
 
-// Login happens once per test run, not once per VU.
 export function setup() {
     const login = http.post(`${BASE_URL}/auth/api/auth/login`, JSON.stringify({email: EMAIL, password: PASSWORD}), {
         headers: jsonHeaders,
