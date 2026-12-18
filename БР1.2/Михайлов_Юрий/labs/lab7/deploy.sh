@@ -49,18 +49,16 @@ for i in $(seq 1 24); do
 done
 kubectl get nodes
 
-# 1. Код
-echo "===> [1/6] Обновляем код из git (ветка $BRANCH)"
 
-# 2. Сборка образов
-echo "===> [2/6] Собираем Docker-образы"
+# 1. Сборка образов
+echo "===> [1/6] Собираем Docker-образы"
 docker build -t "rental-auth-service:$TAG"       ./user_service
 docker build -t "rental-property-service:$TAG"   ./property_service
 docker build -t "rental-booking-service:$TAG"    ./booking_service
 docker build -t "rental-engagement-service:$TAG" ./engagement_service
 
-# 3. Импорт образов
-echo "===> [3/6] Импортируем образы в k3d-кластер '$CLUSTER_NAME'"
+# 2. Импорт образов
+echo "===> [2/6] Импортируем образы в k3d-кластер '$CLUSTER_NAME'"
 k3d image import \
   "rental-auth-service:$TAG" \
   "rental-property-service:$TAG" \
@@ -68,16 +66,16 @@ k3d image import \
   "rental-engagement-service:$TAG" \
   -c "$CLUSTER_NAME"
 
-# 4. Секреты и configmap
-echo "===> [4/6] Секреты и configmap"
+# 3. Секреты и configmap
+echo "===> [3/6] Секреты и configmap"
 kubectl create secret generic auth-env       --from-env-file=./user_service/.env       --dry-run=client -o yaml | kubectl apply -f -
 kubectl create secret generic property-env   --from-env-file=./property_service/.env   --dry-run=client -o yaml | kubectl apply -f -
 kubectl create secret generic booking-env    --from-env-file=./booking_service/.env    --dry-run=client -o yaml | kubectl apply -f -
 kubectl create secret generic engagement-env --from-env-file=./engagement_service/.env --dry-run=client -o yaml | kubectl apply -f -
 kubectl create configmap nginx-conf --from-file=nginx.conf=./nginx/nginx.conf --dry-run=client -o yaml | kubectl apply -f -
 
-# 5. Применяем манифест
-echo "===> [5/6] Применяем k8s-app.yaml"
+# 4. Применяем манифест
+echo "===> [4/6] Применяем k8s-app.yaml"
 kubectl apply --validate=false -f k8s-app.yaml
 kubectl apply --validate=false -f k8s-monitoring.yaml
 
@@ -88,7 +86,7 @@ kubectl rollout restart deployment/grafana
 kubectl rollout status deployment/grafana
 
 
-echo "===> [5.5/6] Перезапускаем деплойменты, чтобы подхватился свежий образ"
+echo "===> [4.5/6] Перезапускаем деплойменты, чтобы подхватился свежий образ"
 kubectl rollout restart deployment/auth-service
 kubectl rollout restart deployment/property-service
 kubectl rollout restart deployment/booking-service
@@ -96,7 +94,7 @@ kubectl rollout restart deployment/engagement-service
 kubectl rollout restart deployment/gateway
 
 # 6. Ждём rollout
-echo "===> [6/6] Ждём rollout"
+echo "===> [5/6] Ждём rollout"
 kubectl rollout status deployment/auth-service       --timeout="$ROLLOUT_TIMEOUT"
 kubectl rollout status deployment/property-service   --timeout="$ROLLOUT_TIMEOUT"
 kubectl rollout status deployment/booking-service    --timeout="$ROLLOUT_TIMEOUT"
