@@ -1,0 +1,167 @@
+name: Cloud CI/CD (K3s)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'БР1.2/Miliutin_Nikita/cloud/**'
+      - 'БР1.2/Miliutin_Nikita/homeworks/hw9/**'
+      - 'БР1.2/Miliutin_Nikita/labs/lab7/check.py'
+      - '.github/workflows/cloud-cicd.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'БР1.2/Miliutin_Nikita/cloud/**'
+      - 'БР1.2/Miliutin_Nikita/homeworks/hw9/**'
+      - 'БР1.2/Miliutin_Nikita/labs/lab7/check.py'
+      - '.github/workflows/cloud-cicd.yml'
+  workflow_dispatch:
+    inputs:
+      publish_only:
+        description: 'Publish images without deploying (first GHCR setup)'
+        type: boolean
+        default: false
+
+concurrency:
+  group: cloud-cicd-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CLOUD_DIR: БР1.2/Miliutin_Nikita/cloud
+  CHECK_SCRIPT: БР1.2/Miliutin_Nikita/labs/lab7/check.py
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      POSTGRES_PASSWORD: local-ci-postgres
+      RABBITMQ_PASSWORD: local-ci-rabbitmq
+      GRAFANA_ADMIN_PASSWORD: unused-in-ci
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Build TypeScript and start test stack
+        working-directory: ${{ env.CLOUD_DIR }}
+        run: |
+          docker compose build gateway
+          docker compose up --no-build --wait --wait-timeout 240
+
+      - name: Test registration, bookings and RabbitMQ events
+        run: |
+          set -euo pipefail
+          state="$RUNNER_TEMP/booking.json"
+          python3 "$CHECK_SCRIPT" --url http://127.0.0.1:13006 --state "$state"
+          python3 "$CHECK_SCRIPT" --url http://127.0.0.1:13006 --state "$state" --after-restart
+
+      - name: Test Swagger in the Gateway image
+        run: |
+          set -euo pipefail
+          base=http://127.0.0.1:13006/docs
+          curl -fsS "$base" | grep 'SwaggerUIBundle'
+          curl -fsS "$base/openapi.yaml" | grep '^openapi: 3\.0\.3$'
+          curl -fsS "$base/swagger-ui-bundle.js" -o /dev/null
+          curl -fsS "$base/swagger-ui.css" -o /dev/null
+
+      - name: Show logs on failure
+        if: failure()
+        working-directory: ${{ env.CLOUD_DIR }}
+        run: docker compose logs --tail=80
+
+      - name: Remove test stack
+        if: always()
+        working-directory: ${{ env.CLOUD_DIR }}
+        run: docker compose down --volumes
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      images: ${{ steps.build.outputs.images }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Build and publish six images to GHCR
+        id: build
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          image="ghcr.io/${GITHUB_REPOSITORY,,}-cloud"
+          metadata="$RUNNER_TEMP/build.json"
+          refs="$RUNNER_TEMP/images.txt"
+          for service in auth restaurants tables notifications reservations gateway; do
+            docker buildx build --platform linux/amd64 --target "$service" \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --tag "$image:$service-$GITHUB_SHA" --metadata-file "$metadata" --push "$CLOUD_DIR"
+            digest=$(jq -er '."containerimage.digest" | select(test("^sha256:[a-f0-9]{64}$"))' "$metadata")
+            printf '%s@%s\n' "$image" "$digest" >> "$refs"
+          done
+          printf 'images=%s\n' "$(jq -Rsc 'split("\n")[:-1]' "$refs")" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && !inputs.publish_only
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VPS_IP: 48.102.201.44
+      IMAGES: ${{ needs.publish.outputs.images }}
+    steps:
+      - name: Verify that K3s can pull the published images anonymously
+        run: |
+          set -euo pipefail
+          refs="$RUNNER_TEMP/images.txt"
+          jq -er '.[]' <<< "$IMAGES" > "$refs"
+          while IFS= read -r image; do
+            docker buildx imagetools inspect "$image" >/dev/null || {
+              echo 'Check that the GHCR package is public before deploying.' >&2
+              exit 1
+            }
+          done < "$refs"
+
+      - name: Deploy and wait for K3s rollout
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.CLOUD_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.CLOUD_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          : "${SSH_PRIVATE_KEY:?Set CLOUD_SSH_PRIVATE_KEY}"
+          : "${SSH_KNOWN_HOSTS:?Set CLOUD_SSH_KNOWN_HOSTS}"
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          printf '%s\n' "$GITHUB_SHA" >> "$RUNNER_TEMP/images.txt"
+          ssh -T -i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+            -o ConnectTimeout=10 -o ServerAliveInterval=20 -o ServerAliveCountMax=3 \
+            "root@$VPS_IP" deploy < "$RUNNER_TEMP/images.txt"
+
+      - name: Check public HTTPS API
+        run: |
+          set -euo pipefail
+          probe() {
+            curl --fail --silent --show-error --max-time 10 --retry 5 --retry-delay 2 "https://$VPS_IP$1"
+          }
+          probe /health | jq -e '.service == "gateway" and .status == "ok"'
+          restaurant=$(probe /api/restaurants | jq -er '.[0].id | select(type == "number")')
+          probe "/api/restaurants/$restaurant/tables" | jq -e 'type == "array" and length > 0'
+          probe /docs | grep 'SwaggerUIBundle'
+          probe /docs/openapi.yaml | grep '^openapi: 3\.0\.3$'
+          probe /docs/swagger-ui-bundle.js >/dev/null
