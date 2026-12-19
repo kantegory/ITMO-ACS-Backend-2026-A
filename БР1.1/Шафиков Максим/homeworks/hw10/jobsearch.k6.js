@@ -6,6 +6,7 @@ import { Counter, Rate } from 'k6/metrics';
 const base = (__ENV.BASE_URL || '').replace(/\/+$/, '');
 const profile = __ENV.PROFILE || 'smoke';
 const multiplier = Number(__ENV.RATE_MULTIPLIER || 1);
+const loadSeconds = Number(__ENV.LOAD_DURATION_SECONDS || 30);
 const workloadRequests = new Counter('workload_requests');
 const operationFailed = new Rate('operation_failed');
 
@@ -17,6 +18,9 @@ if (!['smoke', 'load', 'stress'].includes(profile)) {
 }
 if (!Number.isInteger(multiplier) || multiplier < 1) {
   throw new Error('RATE_MULTIPLIER must be a positive integer');
+}
+if (!Number.isInteger(loadSeconds) || loadSeconds < 1) {
+  throw new Error('LOAD_DURATION_SECONDS must be a positive integer');
 }
 
 const workload = {
@@ -33,7 +37,7 @@ function scenario(name, spec) {
   }
   if (profile === 'load') {
     return {
-      ...common, executor: 'constant-arrival-rate', rate, duration: '30s',
+      ...common, executor: 'constant-arrival-rate', rate, duration: `${loadSeconds}s`,
       timeUnit: '1s', preAllocatedVUs: spec.vus * multiplier,
     };
   }
@@ -169,7 +173,7 @@ export function handleSummary(data) {
   });
   const requests = data.metrics.workload_requests?.values.count ?? 0;
   // Arrival-rate profiles use a fixed schedule. Setup requests are not counted.
-  const window = profile === 'load' ? 30 : profile === 'stress' ? 50 : duration;
+  const window = profile === 'load' ? loadSeconds : profile === 'stress' ? 50 : duration;
   const rps = window > 0 ? requests / window : 0;
   const summary = { profile, requests, rps, window_seconds: window, dropped, operations: rows };
   const fmt = (value) => value === null ? 'n/a' : value.toFixed(2);

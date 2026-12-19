@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: perf-grafana
+spec:
+  selector:
+    matchLabels: {app: perf-grafana}
+  template:
+    metadata:
+      labels: {app: perf-grafana}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {fsGroup: 472}
+      containers:
+        - name: grafana
+          image: grafana/grafana:12.3.1
+          ports:
+            - {name: web, containerPort: 3000}
+          readinessProbe:
+            httpGet: {path: /api/health, port: web}
+          env:
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: grafana-secrets, key: ADMIN_PASSWORD}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+          volumeMounts:
+            - name: provisioning
+              subPath: datasources.yml
+              mountPath: /etc/grafana/provisioning/datasources/perf.yml
+              readOnly: true
+            - name: provisioning
+              subPath: dashboards.yml
+              mountPath: /etc/grafana/provisioning/dashboards/perf.yml
+              readOnly: true
+            - {name: dashboard, mountPath: /etc/perf/dashboards, readOnly: true}
+      volumes:
+        - name: provisioning
+          configMap: {name: perf-grafana-provision}
+        - name: dashboard
+          configMap: {name: perf-grafana-dashboard}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: perf-grafana
+spec:
+  selector: {app: perf-grafana}
+  ports:
+    - {port: 3000, targetPort: web}

@@ -1,0 +1,152 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: perf-prometheus
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: jobsearch-perf-metrics
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [nodes/metrics]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: jobsearch-perf-metrics
+subjects:
+  - kind: ServiceAccount
+    name: perf-prometheus
+    namespace: jobsearch-perf
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: jobsearch-perf-metrics
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: perf-prometheus
+spec:
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: perf-prometheus}
+  template:
+    metadata:
+      labels: {app: perf-prometheus}
+    spec:
+      serviceAccountName: perf-prometheus
+      securityContext:
+        fsGroup: 10001
+      containers:
+        - name: prometheus
+          image: prom/prometheus:v3.8.1
+          args:
+            - --config.file=/etc/perf/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time=1d
+            - --web.enable-remote-write-receiver
+          ports:
+            - name: web
+              containerPort: 9090
+          readinessProbe:
+            httpGet: {path: /-/ready, port: web}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/perf, readOnly: true}
+            - {name: data, mountPath: /prometheus}
+      volumes:
+        - name: config
+          configMap: {name: perf-prometheus}
+        - name: data
+          persistentVolumeClaim: {claimName: perf-prometheus}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: perf-prometheus
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests: {storage: 1Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: perf-prometheus
+spec:
+  selector: {app: perf-prometheus}
+  ports:
+    - {port: 9090, targetPort: web}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: perf-state-metrics
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: perf-state-metrics
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list, watch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: perf-state-metrics
+subjects:
+  - kind: ServiceAccount
+    name: perf-state-metrics
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: perf-state-metrics
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: perf-state-metrics
+spec:
+  selector:
+    matchLabels: {app: perf-state-metrics}
+  template:
+    metadata:
+      labels: {app: perf-state-metrics}
+    spec:
+      serviceAccountName: perf-state-metrics
+      containers:
+        - name: kube-state-metrics
+          image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.17.0
+          args:
+            - --namespaces=jobsearch-perf
+            - --resources=deployments,horizontalpodautoscalers,pods
+          ports:
+            - {name: metrics, containerPort: 8080}
+          resources:
+            requests: {cpu: 30m, memory: 32Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: perf-state-metrics
+spec:
+  selector: {app: perf-state-metrics}
+  ports:
+    - {port: 8080, targetPort: metrics}
