@@ -1,0 +1,527 @@
+openapi: 3.0.3
+info:
+  title: API сервиса бронирования ресторанов
+  version: 1.0.0
+  description: Публичный API Gateway и внутренние маршруты микросервисов. Ошибки обработчиков возвращаются как text/plain.
+servers:
+  - url: http://localhost:8080
+    description: Локальный API Gateway
+security: []
+tags:
+  - {name: Состояние, description: Проверка доступности компонентов}
+  - {name: Внутренний API, description: Запросы между микросервисами}
+  - {name: Авторизация, description: Регистрация и вход}
+  - {name: Каталог, description: "Рестораны, меню и столики"}
+  - {name: Бронирования, description: Создание и просмотр бронирований гостя}
+  - {name: Отзывы, description: Чтение и публикация отзывов}
+paths:
+  /ping:
+    get:
+      operationId: ping
+      tags: [Состояние]
+      summary: Проверить доступность gateway или микросервиса
+      servers: &heartbeatServers
+        - {url: 'http://localhost:8080', description: Локальный API Gateway}
+        - {url: 'http://auth-service:8001', description: Auth}
+        - {url: 'http://catalog-service:8002', description: Catalog}
+        - {url: 'http://booking-service:8003', description: Booking}
+        - {url: 'http://review-service:8004', description: Review}
+      responses:
+        '200':
+          description: Компонент отвечает
+          content:
+            text/plain:
+              schema: {type: string}
+              example: .
+    head:
+      operationId: headPing
+      tags: [Состояние]
+      summary: Проверить доступность компонента без тела ответа
+      servers: *heartbeatServers
+      responses:
+        '200':
+          description: Компонент отвечает
+  /api/v1/auth/register:
+    post:
+      operationId: register
+      tags: [Авторизация]
+      summary: Зарегистрировать пользователя
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RegisterRequest'}
+            example: {email: guest@example.test, password: demo-password, full_name: Тестовый гость, phone: '+70000000000'}
+      responses:
+        '201':
+          description: Пользователь создан
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AuthResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '409':
+          description: Пользователь уже существует или произошла ошибка регистрации
+          content:
+            text/plain:
+              schema: {type: string}
+        '502': {$ref: '#/components/responses/BadGateway'}
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      tags: [Авторизация]
+      summary: Войти и получить JWT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LoginRequest'}
+            example: {email: guest@example.test, password: demo-password}
+      responses:
+        '200':
+          description: Вход выполнен
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AuthResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+  /api/v1/catalog/restaurants:
+    get:
+      operationId: listRestaurants
+      tags: [Каталог]
+      summary: Получить страницу каталога ресторанов
+      parameters:
+        - name: name
+          in: query
+          description: Поиск по части названия без учёта регистра
+          schema: {type: string}
+        - name: city
+          in: query
+          schema: {type: string}
+        - name: cuisine_id
+          in: query
+          schema: {type: integer}
+        - name: min_price
+          in: query
+          schema: {type: number}
+        - name: max_price
+          in: query
+          schema: {type: number}
+        - name: sort_by
+          in: query
+          description: По умолчанию сортировка по ID по убыванию
+          schema:
+            type: string
+            enum: [avg_price_asc, avg_price_desc, name_asc, name_desc, rating_asc, rating_desc, reviews_count_asc, reviews_count_desc]
+        - name: limit
+          in: query
+          schema: {type: integer, default: 20}
+        - name: offset
+          in: query
+          schema: {type: integer, default: 0}
+      responses:
+        '200':
+          description: Страница и общее число найденных ресторанов
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RestaurantPage'}
+              example: {total: 0, items: null}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+  /api/v1/catalog/restaurants/{id}:
+    parameters:
+      - $ref: '#/components/parameters/RestaurantId'
+    get:
+      operationId: getRestaurant
+      tags: [Каталог]
+      summary: Получить карточку ресторана
+      responses:
+        '200':
+          description: Карточка ресторана
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Restaurant'}
+        '404':
+          description: Ресторан не найден
+          content:
+            text/plain:
+              schema: {type: string}
+              example: Restaurant not found
+        '502': {$ref: '#/components/responses/BadGateway'}
+  /api/v1/catalog/restaurants/{id}/menu:
+    parameters:
+      - $ref: '#/components/parameters/RestaurantId'
+    get:
+      operationId: getMenu
+      tags: [Каталог]
+      summary: Получить позиции меню ресторана
+      responses:
+        '200':
+          description: Позиции меню
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/MenuItem'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+  /api/v1/catalog/restaurants/{id}/tables:
+    parameters:
+      - $ref: '#/components/parameters/RestaurantId'
+    get:
+      operationId: listTables
+      tags: [Каталог]
+      summary: Получить столики ресторана
+      description: Для проверки доступности передайте одновременно date, startTime и endTime. Без этих параметров вернутся все столики, подходящие по вместимости.
+      parameters:
+        - name: capacity
+          in: query
+          description: Минимальная вместимость
+          schema: {type: integer}
+        - name: date
+          in: query
+          schema: {type: string, format: date}
+        - name: startTime
+          in: query
+          schema: {type: string, example: '18:00'}
+        - name: endTime
+          in: query
+          schema: {type: string, example: '19:00'}
+      responses:
+        '200':
+          description: Столики, подходящие под заданные условия
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Table'}
+              example: [{id: 1, restaurant_id: 1, capacity: 2, label: T1}]
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+  /api/v1/bookings:
+    get:
+      operationId: listBookings
+      tags: [Бронирования]
+      security:
+        - bearerAuth: []
+      summary: Получить бронирования текущего пользователя
+      responses:
+        '200':
+          description: Список бронирований
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Booking'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+    post:
+      operationId: createBooking
+      tags: [Бронирования]
+      security:
+        - bearerAuth: []
+      summary: Забронировать столик
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BookingRequest'}
+            example: {restaurant_id: 1, table_id: 1, booking_date: '2026-12-20', start_time: '18:00', end_time: '19:00', guests_count: 2}
+      responses:
+        '201':
+          description: Бронирование создано. Статус и время создания из БД доступны при чтении списка.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Booking'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409':
+          description: Столик уже забронирован на это время
+          content:
+            text/plain:
+              schema: {type: string}
+        '422':
+          description: Число гостей превышает вместимость столика
+          content:
+            text/plain:
+              schema: {type: string}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+  /api/v1/restaurants/{id}/reviews:
+    parameters:
+      - $ref: '#/components/parameters/RestaurantId'
+    get:
+      operationId: listReviews
+      tags: [Отзывы]
+      summary: Получить отзывы о ресторане
+      responses:
+        '200':
+          description: Отзывы о ресторане
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Review'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+  /api/v1/reviews:
+    post:
+      operationId: createReview
+      tags: [Отзывы]
+      security:
+        - bearerAuth: []
+      summary: Опубликовать отзыв
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ReviewRequest'}
+            example: {restaurant_id: 1, booking_id: 1, rating: 5, comment: Отличное обслуживание}
+      responses:
+        '201':
+          description: Отзыв создан
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Review'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '500': {$ref: '#/components/responses/InternalError'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+  /internal/users/{id}:
+    get:
+      operationId: getInternalUser
+      tags: [Внутренний API]
+      summary: Получить профиль гостя для сервиса отзывов
+      servers:
+        - {url: 'http://auth-service:8001', description: Auth во внутренней сети}
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer}
+      responses:
+        '200':
+          description: Профиль гостя
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404':
+          description: Пользователь не найден
+          content:
+            text/plain:
+              schema: {type: string}
+              example: User not found
+  /internal/tables/{id}:
+    get:
+      operationId: getInternalTable
+      tags: [Внутренний API]
+      summary: Получить данные о столике для сервиса бронирования
+      servers:
+        - {url: 'http://catalog-service:8002', description: Catalog во внутренней сети}
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer}
+      responses:
+        '200':
+          description: Данные о столике в формате JSON
+          content:
+            text/plain:
+              schema: {type: string}
+              example: '{"id":1,"restaurant_id":1,"capacity":2,"label":"T1"}'
+        '404':
+          description: Столик не найден
+  /internal/restaurants/{id}/rating:
+    post:
+      operationId: updateInternalRestaurantRating
+      tags: [Внутренний API]
+      summary: Обновить средний рейтинг и количество отзывов
+      servers:
+        - {url: 'http://catalog-service:8002', description: Catalog во внутренней сети}
+      parameters:
+        - $ref: '#/components/parameters/RestaurantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [avg_rating, reviews_count]
+              properties:
+                avg_rating: {type: number, example: 4.5}
+                reviews_count: {type: integer, example: 12}
+      responses:
+        '200':
+          description: Запрос на обновление обработан
+        '500': {$ref: '#/components/responses/InternalError'}
+  /internal/restaurants/{id}/busy-tables:
+    get:
+      operationId: listInternalBusyTables
+      tags: [Внутренний API]
+      summary: Получить идентификаторы занятых столиков
+      servers:
+        - {url: 'http://booking-service:8003', description: Booking во внутренней сети}
+      parameters:
+        - $ref: '#/components/parameters/RestaurantId'
+        - name: date
+          in: query
+          required: true
+          schema: {type: string, format: date}
+        - name: startTime
+          in: query
+          required: true
+          schema: {type: string, example: '18:00'}
+        - name: endTime
+          in: query
+          required: true
+          schema: {type: string, example: '19:00'}
+      responses:
+        '200':
+          description: Массив идентификаторов в формате JSON
+          content:
+            text/plain:
+              schema: {type: string}
+              example: '[1,2]'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '500': {$ref: '#/components/responses/InternalError'}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  parameters:
+    RestaurantId:
+      name: id
+      in: path
+      required: true
+      schema: {type: integer, example: 1}
+  responses:
+    BadRequest:
+      description: Некорректное тело запроса, данные или параметры
+      content:
+        text/plain:
+          schema: {type: string}
+    Unauthorized:
+      description: Неверные учётные данные или проблема с JWT
+      content:
+        text/plain:
+          schema: {type: string}
+    InternalError:
+      description: Ошибка обработки запроса
+      content:
+        text/plain:
+          schema: {type: string}
+    BadGateway:
+      description: Gateway не получил ответ от микросервиса
+  schemas:
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: {type: string, format: email}
+        password: {type: string, minLength: 1, format: password}
+    RegisterRequest:
+      allOf:
+        - $ref: '#/components/schemas/LoginRequest'
+        - type: object
+          required: [full_name, phone]
+          properties:
+            password: {type: string, minLength: 6, format: password}
+            full_name: {type: string, minLength: 1}
+            phone: {type: string, minLength: 1}
+    AuthResponse:
+      type: object
+      required: [access_token, user]
+      properties:
+        access_token: {type: string}
+        user: {$ref: '#/components/schemas/User'}
+    User:
+      type: object
+      required: [id, email, full_name, phone, role, created_at]
+      properties:
+        id: {type: integer}
+        email: {type: string, format: email}
+        full_name: {type: string}
+        phone: {type: string}
+        role: {type: string, example: guest}
+        created_at: {type: string, format: date-time}
+    RestaurantPage:
+      type: object
+      required: [total, items]
+      properties:
+        total: {type: integer, minimum: 0}
+        items:
+          type: array
+          nullable: true
+          items: {$ref: '#/components/schemas/Restaurant'}
+    Restaurant:
+      type: object
+      properties:
+        id: {type: integer}
+        cuisine_id: {type: integer}
+        name: {type: string, example: Паста и Вино}
+        description: {type: string, nullable: true}
+        city: {type: string, example: Санкт-Петербург}
+        address: {type: string}
+        avg_price_per_person: {type: number, nullable: true}
+        avg_rating: {type: number}
+        reviews_count: {type: integer}
+        status: {type: string}
+        created_at: {type: string, format: date-time}
+    MenuItem:
+      type: object
+      properties:
+        id: {type: integer}
+        restaurant_id: {type: integer}
+        name: {type: string}
+        price: {type: number}
+        category: {type: string, nullable: true}
+    Table:
+      type: object
+      properties:
+        id: {type: integer}
+        restaurant_id: {type: integer}
+        capacity: {type: integer}
+        label: {type: string, nullable: true}
+    BookingRequest:
+      type: object
+      required: [restaurant_id, table_id, booking_date, start_time, end_time, guests_count]
+      properties:
+        restaurant_id: {type: integer}
+        table_id: {type: integer}
+        booking_date: {type: string, format: date}
+        start_time: {type: string, example: '18:00'}
+        end_time: {type: string, example: '19:00'}
+        guests_count: {type: integer}
+    Booking:
+      type: object
+      properties:
+        id: {type: integer}
+        user_id: {type: integer}
+        restaurant_id: {type: integer}
+        table_id: {type: integer}
+        booking_date: {type: string, example: '2026-12-20'}
+        start_time: {type: string, example: '18:00:00'}
+        end_time: {type: string, example: '19:00:00'}
+        guests_count: {type: integer}
+        status: {type: string, example: pending}
+        created_at: {type: string, format: date-time}
+    ReviewRequest:
+      type: object
+      required: [restaurant_id, booking_id, rating]
+      properties:
+        restaurant_id: {type: integer}
+        booking_id: {type: integer}
+        rating: {type: integer, minimum: 1, maximum: 5}
+        comment: {type: string, nullable: true}
+    Review:
+      allOf:
+        - $ref: '#/components/schemas/ReviewRequest'
+        - type: object
+          properties:
+            id: {type: integer}
+            user_id: {type: integer}
+            user_full_name: {type: string}
+            created_at: {type: string, format: date-time}

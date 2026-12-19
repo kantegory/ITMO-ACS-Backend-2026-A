@@ -1,0 +1,58 @@
+groups:
+  - name: healthcheck
+    rules:
+      - alert: ServiceUnreachable
+        expr: probe_success{job="blackbox-http"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Сервис {{ $labels.instance }} недоступен"
+          description: "Healthcheck-проба для {{ $labels.instance }} не проходит более 1 минуты"
+
+      - alert: InfraPortUnreachable
+        expr: probe_success{job="blackbox-tcp"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Инфраструктура {{ $labels.instance }} недоступна"
+          description: "TCP-проба на {{ $labels.instance }} не проходит более 2 минут"
+
+  - name: node
+    rules:
+      - alert: NodeExporterDown
+        expr: up{job="node"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "node_exporter на ВМ не отвечает"
+          description: "Метрики ВМ недоступны ({{ $labels.instance }})"
+
+      - alert: HostHighCpu
+        expr: 100 - (avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 90
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Высокая загрузка CPU на ВМ"
+          description: "CPU usage на {{ $labels.instance }} выше 90% в течение 5 минут"
+
+      - alert: HostRamHigh
+        expr: (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 > 90
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Мало оперативной памяти на ВМ"
+          description: "RAM usage на {{ $labels.instance }} выше 90% в течение 5 минут"
+
+      - alert: HostDiskAlmostFull
+        expr: (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|devtmpfs", mountpoint="/"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs|devtmpfs", mountpoint="/"}) * 100 > 85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Диск на ВМ почти заполнен"
+          description: "Занято более 85% диска на {{ $labels.instance }}"

@@ -1,0 +1,67 @@
+---
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: catalog-service
+  template:
+    metadata:
+      labels:
+        app: catalog-service
+    spec:
+      containers:
+        - name: catalog
+          image: lab7/catalog:1
+          imagePullPolicy: IfNotPresent
+          resources:
+            requests:
+              memory: 64Mi
+            limits:
+              memory: 192Mi
+          ports:
+            - name: http
+              containerPort: 8002
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-app
+                  key: POSTGRES_PASSWORD
+            - name: DATABASE_URL
+              value: "postgres://postgres:$(POSTGRES_PASSWORD)@app-db:5432/catalog?sslmode=disable"
+            - name: RABBITMQ_DEFAULT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: rabbitmq-creds
+                  key: RABBITMQ_DEFAULT_USER
+            - name: RABBITMQ_DEFAULT_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: rabbitmq-creds
+                  key: RABBITMQ_DEFAULT_PASS
+            - name: AMQP_URL
+              value: "amqp://$(RABBITMQ_DEFAULT_USER):$(RABBITMQ_DEFAULT_PASS)@rabbitmq:5672/"
+            - name: BOOKING_SERVICE_URL
+              value: "http://booking-service:8003"
+          readinessProbe:
+            httpGet:
+              path: /ping
+              port: http
+
+---
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog-service
+spec:
+  selector:
+    app: catalog-service
+  ports:
+    - port: 8002
+      targetPort: http
