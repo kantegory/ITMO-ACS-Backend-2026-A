@@ -1,0 +1,243 @@
+name: rental-lab5
+
+services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rental-rabbitmq
+    env_file:
+      - ./.rabbitmq.env
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks:
+      - rental-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: rental-postgres
+    env_file:
+      - ./.postgres.env
+    environment:
+      POSTGRES_DB: rental
+      POSTGRES_USER: rental_admin
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
+    networks: [rental-network]
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "pg_isready",
+          "-h",
+          "127.0.0.1",
+          "-U",
+          "rental_admin",
+          "-d",
+          "rental",
+        ]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  auth-service:
+    build: ./app/user_service
+    container_name: rental-auth-service
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - ./app/user_service/.env
+    environment:
+      DATABASE_HOST: postgres
+      POSTGRES_DB: rental
+      POSTGRES_USER: rental_auth
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    networks:
+      - rental-network
+    restart: unless-stopped
+
+  property-service:
+    build: ./app/property_service
+    container_name: rental-property-service
+    ports:
+      - "127.0.0.1:8001:8001"
+    env_file:
+      - ./app/property_service/.env
+    environment:
+      DATABASE_HOST: postgres
+      POSTGRES_DB: rental
+      POSTGRES_USER: rental_property
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+    networks:
+      - rental-network
+    restart: unless-stopped
+
+  booking-service:
+    build: ./app/booking_service
+    container_name: rental-booking-service
+    ports:
+      - "127.0.0.1:8002:8002"
+    env_file:
+      - ./app/booking_service/.env
+    environment:
+      DATABASE_HOST: postgres
+      POSTGRES_DB: rental
+      POSTGRES_USER: rental_booking
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+      property-service:
+        condition: service_started
+    networks:
+      - rental-network
+    restart: unless-stopped
+
+  engagement-service:
+    build: ./app/engagement_service
+    container_name: rental-engagement-service
+    ports:
+      - "127.0.0.1:8003:8003"
+    env_file:
+      - ./app/engagement_service/.env
+    environment:
+      DATABASE_HOST: postgres
+      POSTGRES_DB: rental
+      POSTGRES_USER: rental_engagement
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+      property-service:
+        condition: service_started
+      booking-service:
+        condition: service_started
+    networks:
+      - rental-network
+    restart: unless-stopped
+
+  node-exporter:
+    image: prom/node-exporter
+    container_name: rental-node-exporter
+    restart: unless-stopped
+    pid: host
+    network_mode: host
+    command:
+      - "--path.rootfs=/host"
+      - "--web.listen-address=172.30.60.1:9100"
+    volumes:
+      - "/:/host:ro,rslave"
+
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.27.0
+    container_name: rental-blackbox-exporter
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/blackbox_exporter/blackbox.yml"
+    volumes:
+      - "./blackbox/blackbox.yml:/etc/blackbox_exporter/blackbox.yml:ro"
+    networks:
+      - rental-network
+
+  loki:
+    image: grafana/loki:3.6.7
+    container_name: rental-loki
+    restart: unless-stopped
+    command:
+      - "-config.file=/etc/loki/loki.yml"
+    volumes:
+      - "./loki:/etc/loki:ro"
+      - "loki-data:/loki"
+    networks:
+      - logs-network
+
+  alloy:
+    image: grafana/alloy:v1.12.2
+    container_name: rental-alloy
+    restart: unless-stopped
+    command:
+      - "run"
+      - "--storage.path=/var/lib/alloy"
+      - "/etc/alloy/config.alloy"
+    volumes:
+      - "./alloy:/etc/alloy:ro"
+      - "/var/run/docker.sock:/var/run/docker.sock:ro"
+      - "alloy-data:/var/lib/alloy"
+    networks:
+      - logs-network
+    depends_on:
+      - loki
+
+  prometheus:
+    image: prom/prometheus
+    labels:
+      lab6.config: "${PROMETHEUS_CONFIG_HASH:-local}"
+    container_name: rental-prometheus
+    networks: [rental-network]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+
+  grafana:
+    image: grafana/grafana
+    labels:
+      lab6.config: "${GRAFANA_CONFIG_HASH:-local}"
+    container_name: rental-grafana
+    networks:
+      - rental-network
+      - logs-network
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      - prometheus
+
+volumes:
+  prometheus-data:
+    external: ${MONITORING_EXTERNAL:-false}
+    name: lab6_prometheus-data
+  grafana-data:
+    external: ${MONITORING_EXTERNAL:-false}
+    name: lab6_grafana-data
+  rabbitmq_data:
+  postgres-data:
+  loki-data:
+  alloy-data:
+
+networks:
+  rental-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.60.0/24
+          gateway: 172.30.60.1
+  logs-network:
+    internal: true
