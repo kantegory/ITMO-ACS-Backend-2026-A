@@ -1,0 +1,175 @@
+---
+- name: Prepare Debian VM and deploy the job-search application
+  hosts: app_servers
+  become: true
+  gather_facts: true
+
+  vars:
+    docker_gpg_key: /etc/apt/keyrings/docker.asc
+    docker_repo_arch: amd64
+    app_deploy_dir: "{{ app_root }}/lab4"
+    source_project: "{{ playbook_dir }}/../lab4"
+    docker_packages:
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
+      - docker-buildx-plugin
+      - docker-compose-plugin
+
+  pre_tasks:
+    - name: Check that the target operating system is Debian
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == "Debian"
+          - ansible_distribution_major_version | int >= 11
+        fail_msg: "This playbook supports Debian 11 or newer. Detected {{ ansible_distribution }} {{ ansible_distribution_version }}."
+
+    - name: Detect Debian package architecture
+      ansible.builtin.command: dpkg --print-architecture
+      register: dpkg_architecture
+      changed_when: false
+
+    - name: Set Docker repository architecture
+      ansible.builtin.set_fact:
+        docker_repo_arch: "{{ dpkg_architecture.stdout }}"
+
+  tasks:
+    - name: Install packages required for Docker repository and deployment
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - gnupg
+          - python3
+          - python3-debian
+          - rsync
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Create APT keyrings directory
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Add official Docker signing key
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/debian/gpg
+        dest: "{{ docker_gpg_key }}"
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Configure official Docker APT repository
+      ansible.builtin.apt_repository:
+        repo: "deb [arch={{ docker_repo_arch }} signed-by={{ docker_gpg_key }}] https://download.docker.com/linux/debian {{ ansible_distribution_release }} stable"
+        filename: docker
+        state: present
+        update_cache: true
+
+    - name: Install Docker Engine and Docker Compose plugin
+      ansible.builtin.apt:
+        name: "{{ docker_packages }}"
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Enable and start Docker daemon
+      ansible.builtin.systemd_service:
+        name: docker
+        enabled: true
+        state: started
+
+    - name: Create application deployment directory
+      ansible.builtin.file:
+        path: "{{ app_deploy_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Copy Lab 4 application sources to the VM
+      ansible.builtin.copy:
+        src: "{{ source_project }}/"
+        dest: "{{ app_deploy_dir }}/"
+        owner: root
+        group: root
+        mode: "0644"
+        directory_mode: "0755"
+
+    - name: Create application environment file
+      ansible.builtin.template:
+        src: templates/app.env.j2
+        dest: "{{ app_deploy_dir }}/.env"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+    - name: Validate Docker Compose configuration
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - -f
+          - docker-compose.yml
+          - config
+          - --quiet
+      args:
+        chdir: "{{ app_deploy_dir }}"
+      changed_when: false
+
+    - name: Install systemd unit to start the application on boot
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/job-search-compose.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Job Search application (Docker Compose)
+          Requires=docker.service
+          After=docker.service network-online.target
+          Wants=network-online.target
+
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          WorkingDirectory={{ app_deploy_dir }}
+          ExecStart=/usr/bin/docker compose -f docker-compose.yml up -d --build
+          ExecStop=/usr/bin/docker compose -f docker-compose.yml stop
+          TimeoutStartSec=0
+          TimeoutStopSec=120
+
+          [Install]
+          WantedBy=multi-user.target
+      register: compose_unit
+
+    - name: Reload systemd after unit file change
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: compose_unit.changed
+
+    - name: Enable and start application stack
+      ansible.builtin.systemd_service:
+        name: job-search-compose.service
+        enabled: true
+        state: restarted
+
+    - name: Wait for API Gateway health endpoint
+      ansible.builtin.uri:
+        url: "{{ healthcheck_url }}"
+        method: GET
+        status_code: 200
+        return_content: true
+      register: app_health
+      retries: 30
+      delay: 10
+      until: app_health.status == 200
+
+    - name: Show application health response
+      ansible.builtin.debug:
+        var: app_health.json
