@@ -1,0 +1,125 @@
+---
+# App role - подготовка окружения для приложения
+
+- name: Ensure application directory exists
+  file:
+    path: "{{ app_dir }}"
+    state: directory
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0755'
+  tags: app
+
+- name: Check whether application directory has a Git checkout
+  stat:
+    path: "{{ app_dir }}/.git"
+  register: git_repo
+  tags: app
+
+- name: Inspect non-Git contents of application directory
+  command:
+    argv:
+      - find
+      - "{{ app_dir }}"
+      - -mindepth
+      - "1"
+      - -maxdepth
+      - "1"
+      - "!"
+      - -name
+      - .git
+      - -print
+      - -quit
+  register: app_dir_non_git_content
+  changed_when: false
+  when: not git_repo.stat.exists
+  tags: app
+
+- name: Refuse to clone over a non-empty non-Git directory
+  fail:
+    msg: "{{ app_dir }} contains files but is not a Git checkout; refusing to overwrite it."
+  when:
+    - not git_repo.stat.exists
+    - app_dir_non_git_content.stdout | length > 0
+  tags: app
+
+- name: Clone application repository into an empty directory only
+  ansible.builtin.git:
+    repo: "{{ app_repo }}"
+    dest: "{{ app_dir }}"
+    version: "{{ app_branch }}"
+    force: false
+  become_user: "{{ app_user }}"
+  when:
+    - not git_repo.stat.exists
+    - app_dir_non_git_content.stdout | length == 0
+  tags: app
+
+- name: Report that application secrets must be provisioned separately
+  debug:
+    msg: "No .env file is created by Ansible; provision a working {{ app_dir }}/.env separately before starting the application."
+  tags: app
+
+- name: Make scripts executable
+  file:
+    path: "{{ item }}"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0755'
+  loop:
+    - "{{ app_dir }}/scripts/healthcheck.sh"
+    - "{{ app_dir }}/scripts/init-env.sh"
+  ignore_errors: yes
+  tags: app
+
+- name: Create logs directory
+  file:
+    path: "{{ app_dir }}/logs"
+    state: directory
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0755'
+  tags: app
+
+- name: Create docker compose override file (optional)
+  copy:
+    content: |
+      # Override для production
+      # Раскомментируй нужные настройки
+      
+      # services:
+      #   gateway:
+      #     restart: always
+      #   
+      #   grafana:
+      #     environment:
+      #       GF_SERVER_ROOT_URL: http://{{ ansible_host }}:3000
+      #       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD}
+    dest: "{{ app_dir }}/docker-compose.override.yml"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: '0644'
+    force: no
+  tags: app
+
+- name: Set proper ownership recursively
+  file:
+    path: "{{ app_dir }}"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    recurse: yes
+  tags: app
+
+- name: Display app setup info
+  debug:
+    msg: |
+      Application setup completed:
+      - App directory: {{ app_dir }}
+      - Owner: {{ app_user }}:{{ app_group }}
+      - Repository: {{ 'Cloned' if not git_repo.stat.exists else 'Already exists' }}
+      
+      Next steps:
+      1. Ensure your working .env exists at {{ app_dir }}/.env (Ansible does not create it)
+      2. Start app: docker compose up -d
+      3. Check status: docker compose ps
+  tags: app

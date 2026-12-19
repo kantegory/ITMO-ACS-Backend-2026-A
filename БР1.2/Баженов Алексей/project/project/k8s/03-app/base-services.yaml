@@ -1,0 +1,290 @@
+---
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-user-service
+  namespace: restaurant
+  labels: { app: auth-user-service }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: auth-user-service }
+  template:
+    metadata:
+      labels: { app: auth-user-service }
+    spec:
+      containers:
+        - name: auth-user-service
+          image: restaurant-booking-auth-user-service:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8001
+          env:
+            - name: PORT
+              value: "8001"
+            - name: DB_HOST
+              value: auth-db-primary.restaurant-data.svc.cluster.local
+            - name: DB_PORT
+              value: "5432"
+            - name: DB_USER
+              valueFrom: { secretKeyRef: { name: app-secrets, key: AUTH_DB_USER } }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: app-secrets, key: AUTH_DB_PASSWORD } }
+            - name: DB_NAME
+              valueFrom: { secretKeyRef: { name: app-secrets, key: AUTH_DB_NAME } }
+            - name: JWT_SECRET_KEY
+              valueFrom: { secretKeyRef: { name: app-secrets, key: JWT_SECRET_KEY } }
+            - name: JWT_ACCESS_TOKEN_LIFETIME
+              value: "3600"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8001
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8001
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: 1000m, memory: 512Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-user-service
+  namespace: restaurant
+  labels: { app: auth-user-service }
+spec:
+  selector: { app: auth-user-service }
+  ports:
+    - port: 8001
+      targetPort: 8001
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: restaurant-service
+  namespace: restaurant
+  labels: { app: restaurant-service }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: restaurant-service }
+  template:
+    metadata:
+      labels: { app: restaurant-service }
+    spec:
+      containers:
+        - name: restaurant-service
+          image: restaurant-booking-restaurant-service:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8002
+          env:
+            - name: PORT
+              value: "8002"
+            - name: DB_HOST
+              value: restaurant-db-primary.restaurant-data.svc.cluster.local
+            - name: DB_PORT
+              value: "5432"
+            - name: DB_USER
+              valueFrom: { secretKeyRef: { name: app-secrets, key: RESTAURANT_DB_USER } }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: app-secrets, key: RESTAURANT_DB_PASSWORD } }
+            - name: DB_NAME
+              valueFrom: { secretKeyRef: { name: app-secrets, key: RESTAURANT_DB_NAME } }
+            - name: INTERNAL_TOKEN
+              valueFrom: { secretKeyRef: { name: app-secrets, key: INTERNAL_TOKEN } }
+            - name: RABBITMQ_USER
+              valueFrom: { secretKeyRef: { name: app-secrets, key: RABBITMQ_USER } }
+            - name: RABBITMQ_PASS
+              valueFrom: { secretKeyRef: { name: app-secrets, key: RABBITMQ_PASS } }
+            - name: RABBITMQ_URL
+              value: "amqp://$(RABBITMQ_USER):$(RABBITMQ_PASS)@rabbitmq.restaurant-data.svc.cluster.local:5672"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8002
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8002
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { cpu: 1000m, memory: 768Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: restaurant-service
+  namespace: restaurant
+  labels: { app: restaurant-service }
+spec:
+  selector: { app: restaurant-service }
+  ports:
+    - port: 8002
+      targetPort: 8002
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reservation-service
+  namespace: restaurant
+  labels: { app: reservation-service }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: reservation-service }
+  template:
+    metadata:
+      labels: { app: reservation-service }
+    spec:
+      containers:
+        - name: reservation-service
+          image: restaurant-booking-reservation-service:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8003
+          env:
+            - name: PORT
+              value: "8003"
+            - name: DB_HOST
+              value: reservation-db-primary.restaurant-data.svc.cluster.local
+            - name: DB_PORT
+              value: "5432"
+            - name: DB_USER
+              valueFrom: { secretKeyRef: { name: app-secrets, key: RESERVATION_DB_USER } }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: app-secrets, key: RESERVATION_DB_PASSWORD } }
+            - name: DB_NAME
+              valueFrom: { secretKeyRef: { name: app-secrets, key: RESERVATION_DB_NAME } }
+            - name: AUTH_USER_SERVICE_URL
+              value: "http://auth-user-service:8001"
+            - name: RESTAURANT_SERVICE_URL
+              value: "http://restaurant-service:8002"
+            - name: INTERNAL_TOKEN
+              valueFrom: { secretKeyRef: { name: app-secrets, key: INTERNAL_TOKEN } }
+            - name: RABBITMQ_USER
+              valueFrom: { secretKeyRef: { name: app-secrets, key: RABBITMQ_USER } }
+            - name: RABBITMQ_PASS
+              valueFrom: { secretKeyRef: { name: app-secrets, key: RABBITMQ_PASS } }
+            - name: RABBITMQ_URL
+              value: "amqp://$(RABBITMQ_USER):$(RABBITMQ_PASS)@rabbitmq.restaurant-data.svc.cluster.local:5672"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8003
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8003
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { cpu: 1000m, memory: 768Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: reservation-service
+  namespace: restaurant
+  labels: { app: reservation-service }
+spec:
+  selector: { app: reservation-service }
+  ports:
+    - port: 8003
+      targetPort: 8003
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: review-service
+  namespace: restaurant
+  labels: { app: review-service }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: review-service }
+  template:
+    metadata:
+      labels: { app: review-service }
+    spec:
+      containers:
+        - name: review-service
+          image: restaurant-booking-review-service:latest
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8004
+          env:
+            - name: PORT
+              value: "8004"
+            - name: DB_HOST
+              value: review-db-primary.restaurant-data.svc.cluster.local
+            - name: DB_PORT
+              value: "5432"
+            - name: DB_USER
+              valueFrom: { secretKeyRef: { name: app-secrets, key: REVIEW_DB_USER } }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: app-secrets, key: REVIEW_DB_PASSWORD } }
+            - name: DB_NAME
+              valueFrom: { secretKeyRef: { name: app-secrets, key: REVIEW_DB_NAME } }
+            - name: RESTAURANT_SERVICE_URL
+              value: "http://restaurant-service:8002"
+            - name: INTERNAL_TOKEN
+              valueFrom: { secretKeyRef: { name: app-secrets, key: INTERNAL_TOKEN } }
+            - name: RABBITMQ_USER
+              valueFrom: { secretKeyRef: { name: app-secrets, key: RABBITMQ_USER } }
+            - name: RABBITMQ_PASS
+              valueFrom: { secretKeyRef: { name: app-secrets, key: RABBITMQ_PASS } }
+            - name: RABBITMQ_URL
+              value: "amqp://$(RABBITMQ_USER):$(RABBITMQ_PASS)@rabbitmq.restaurant-data.svc.cluster.local:5672"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8004
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8004
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            requests: { cpu: 100m, memory: 192Mi }
+            limits: { cpu: 1000m, memory: 768Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: review-service
+  namespace: restaurant
+  labels: { app: review-service }
+spec:
+  selector: { app: review-service }
+  ports:
+    - port: 8004
+      targetPort: 8004

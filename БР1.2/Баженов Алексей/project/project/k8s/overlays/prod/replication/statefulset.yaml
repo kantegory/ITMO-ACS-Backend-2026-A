@@ -1,0 +1,186 @@
+# Шаблон ворклоада PostgreSQL с потоковой репликацией (1 primary + 1 standby) на одном сервере.
+# Рендерится 4 раза (auth-db, restaurant-db, reservation-db, review-db) через
+# scripts/render-db-topology.sh, каждый результат — отдельный файл для kubectl apply.
+#
+# Плейсхолдеры:
+#   __DB_NAME__  — имя StatefulSet/Service и хоста: auth-db, restaurant-db, ...
+#   __NAME_KEY__ — ключ Secret для имени базы (AUTH_DB_NAME, RESTAURANT_DB_NAME, ...)
+#   __USER_KEY__ — ключ Secret для пользователя (AUTH_DB_USER, ...)
+#   __PASS_KEY__ — ключ Secret для пароля (AUTH_DB_PASSWORD, ...)
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: __DB_NAME__
+  namespace: restaurant-data
+  labels: { app: __DB_NAME__ }
+spec:
+  clusterIP: None
+  selector: { app: __DB_NAME__ }
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+# Сервис «только для чтения»: идёт на все готовые поды, включая standby.
+apiVersion: v1
+kind: Service
+metadata:
+  name: __DB_NAME__-ro
+  namespace: restaurant-data
+  labels: { app: __DB_NAME__, role: read }
+spec:
+  selector: { app: __DB_NAME__ }
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: __DB_NAME__
+  namespace: restaurant-data
+  labels: { app: __DB_NAME__ }
+spec:
+  serviceName: __DB_NAME__
+  replicas: 2
+  podManagementPolicy: OrderedReady
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels: { app: __DB_NAME__ }
+  template:
+    metadata:
+      labels: { app: __DB_NAME__ }
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              valueFrom: { secretKeyRef: { name: app-secrets, key: __NAME_KEY__ } }
+            - name: POSTGRES_USER
+              valueFrom: { secretKeyRef: { name: app-secrets, key: __USER_KEY__ } }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: app-secrets, key: __PASS_KEY__ } }
+            - name: POSTGRES_HOST_AUTH_METHOD
+              value: md5
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: PRIMARY_HOST
+              value: __DB_NAME__-0.__DB_NAME__
+            - name: REPL_PASSWORD
+              valueFrom: { secretKeyRef: { name: app-secrets, key: __PASS_KEY__ } }
+          # Роль пода определяется по ORDINAL: pod-0 — primary, pod-1 — standby.
+          # После рестарта под возвращается на свой PVC, поэтому pg_rewind не нужен.
+          # Официальный образ postgres запускает сервер от пользователя postgres (uid 70);
+          # initdb не работает от root, поэтому весь скрипт выполняется через su-exec.
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -e
+              ORDINAL="${POD_NAME##*-}"
+              if [ "$ORDINAL" = "0" ]; then ROLE=primary; else ROLE=standby; fi
+              echo "role=$ROLE pod=$POD_NAME"
+
+              # PGDATA должен принадлежать postgres (PVC мог прийти с другим владельцем).
+              mkdir -p "$PGDATA"
+              chown -R postgres:postgres /var/lib/postgresql/data
+              chmod 700 "$PGDATA"
+
+              run_as_pg() { su-exec postgres "$@"; }
+
+              if [ ! -f "$PGDATA/PG_VERSION" ]; then
+                if [ "$ROLE" = "primary" ]; then
+                  # Первичная инициализация. initdb создаёт схему в PGDATA сам; далее добавляем
+                  # параметры репликации и строку pg_hba для подключения standby по md5.
+                  run_as_pg initdb -D "$PGDATA" -U "$POSTGRES_USER" --auth-host=md5 --auth-local=trust
+                  {
+                    echo "listen_addresses = '*'"
+                    echo "wal_level = replica"
+                    echo "max_wal_senders = 5"
+                    echo "wal_keep_size = 256MB"
+                    echo "hot_standby = on"
+                  } >> "$PGDATA/postgresql.conf"
+                  # Приложения ходят к базе по TCP из других подов/неймспейсов,
+                  # поэтому нужен host all (initdb по умолчанию разрешает только localhost).
+                  echo "host all all 0.0.0.0/0 md5" >> "$PGDATA/pg_hba.conf"
+                  echo "host replication all 0.0.0.0/0 md5" >> "$PGDATA/pg_hba.conf"
+                  run_as_pg pg_ctl -D "$PGDATA" -l "$PGDATA/logfile" -w start
+                  # initdb не задаёт пароль роли из POSTGRES_PASSWORD (его ставит только
+                  # docker-entrypoint), поэтому выставляем явно.
+                  run_as_pg psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres \
+                    -c "ALTER USER \"$POSTGRES_USER\" WITH PASSWORD '$POSTGRES_PASSWORD';"
+                  run_as_pg psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres -c "CREATE DATABASE \"$POSTGRES_DB\";"
+                  run_as_pg psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres \
+                    -c "CREATE ROLE repl WITH REPLICATION LOGIN CONNECTION LIMIT 10 PASSWORD '$REPL_PASSWORD';"
+                  run_as_pg postgres -D "$PGDATA"
+                  exit 0
+                else
+                  # Standby: ждём primary, затем pg_basebackup -R (создаёт standby.signal
+                  # и primary_conninfo, так что потоковая репликация стартует автоматически).
+                  echo "waiting for primary $PRIMARY_HOST:5432 ..."
+                  for i in $(seq 1 120); do
+                    if PGPASSWORD="$REPL_PASSWORD" pg_isready -h "$PRIMARY_HOST" -p 5432 -U repl -d template1 >/dev/null 2>&1; then break; fi
+                    sleep 2
+                  done
+                  rm -rf "${PGDATA:?}"/*
+                  PGPASSWORD="$REPL_PASSWORD" run_as_pg pg_basebackup -h "$PRIMARY_HOST" -p 5432 -U repl -D "$PGDATA" \
+                    -Fp -Xs -P -R
+                  echo "standby created from $PRIMARY_HOST"
+                  run_as_pg postgres -D "$PGDATA"
+                  exit 0
+                fi
+              fi
+              run_as_pg postgres -D "$PGDATA"
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U $POSTGRES_USER -d $POSTGRES_DB"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U $POSTGRES_USER -d $POSTGRES_DB"]
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 1Gi
+---
+# Сервис «только для записи»: идёт только на primary (-0), чтобы приложения не
+# попадали на read-only standby. Используется приложением как DB_HOST.
+apiVersion: v1
+kind: Service
+metadata:
+  name: __DB_NAME__-primary
+  namespace: restaurant-data
+  labels: { app: __DB_NAME__, role: write }
+spec:
+  selector: { app: __DB_NAME__, statefulset.kubernetes.io/pod-name: __DB_NAME__-0 }
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
