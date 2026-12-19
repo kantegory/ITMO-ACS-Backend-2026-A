@@ -1,0 +1,277 @@
+{
+  "__inputs": [
+    {
+      "name": "PROMETHEUS",
+      "label": "Prometheus",
+      "type": "datasource",
+      "pluginId": "prometheus",
+      "pluginName": "Prometheus"
+    }
+  ],
+  "title": "ЛР8 — нагрузка и масштабирование",
+  "uid": "stolik-lab8",
+  "schemaVersion": 39,
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "namespace",
+        "label": "Namespace",
+        "type": "textbox",
+        "query": "apps",
+        "current": {
+          "text": "apps",
+          "value": "apps"
+        }
+      },
+      {
+        "name": "testid",
+        "label": "Прогоны k6",
+        "type": "textbox",
+        "query": "lab8-before|lab8-after|lab8-final",
+        "current": {
+          "text": "lab8-before|lab8-after|lab8-final",
+          "value": "lab8-before|lab8-after|lab8-final"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "CPU по подам",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "mcores"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1000 * sum by (pod) (rate(container_cpu_usage_seconds_total{namespace=\"$namespace\",container!=\"\",container!=\"POD\",image!=\"\"}[1m]))",
+          "legendFormat": "{{pod}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Рабочий набор памяти по подам",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (pod) (container_memory_working_set_bytes{namespace=\"$namespace\",container!=\"\",container!=\"POD\",image!=\"\"})",
+          "legendFormat": "{{pod}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Реплики Auth",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(kube_deployment_status_replicas_available{namespace=\"$namespace\",deployment=\"auth-service\"})",
+          "legendFormat": "Готовые"
+        },
+        {
+          "refId": "B",
+          "expr": "max(kube_horizontalpodautoscaler_status_desired_replicas{namespace=\"$namespace\",horizontalpodautoscaler=\"auth-service\"}) > 0",
+          "legendFormat": "Цель HPA"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "HTTP-запросы k6",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (testid) (rate(k6_http_reqs_total{scenario=\"stress\",testid=~\"$testid\"}[1m]))",
+          "legendFormat": "{{testid}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Задержка k6",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1000 * k6_gateway_latency_p95{scenario=\"stress\",testid=~\"$testid\"}",
+          "legendFormat": "p95 {{testid}}"
+        },
+        {
+          "refId": "B",
+          "expr": "1000 * k6_gateway_latency_p99{scenario=\"stress\",testid=~\"$testid\"}",
+          "legendFormat": "p99 {{testid}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Доля HTTP-ошибок k6",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "k6_gateway_errors_rate{scenario=\"stress\",testid=~\"$testid\"}",
+          "legendFormat": "{{testid}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Задержка входа p99",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1000 * k6_http_req_duration_p99{scenario=\"stress\",name=\"auth.login\",testid=~\"$testid\"}",
+          "legendFormat": "{{testid}}"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "CPU throttling Auth",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${PROMETHEUS}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (pod)(rate(container_cpu_cfs_throttled_periods_total{namespace=\"$namespace\",container=\"auth\"}[1m])) / sum by (pod)(rate(container_cpu_cfs_periods_total{namespace=\"$namespace\",container=\"auth\"}[1m]))",
+          "legendFormat": "{{pod}}"
+        }
+      ]
+    }
+  ],
+  "timezone": "Europe/Moscow"
+}
