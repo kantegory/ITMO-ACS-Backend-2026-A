@@ -1,0 +1,797 @@
+{
+  "info": {
+    "_postman_id": "1d5f0c3e-1111-4a11-9a11-000000000001",
+    "name": "Restaurant Booking API",
+    "description": "# Restaurant Booking API\n\nКоллекция для микросервисного приложения **Restaurant Booking**:\n`gateway` + 4 сервиса (`auth-user-service`, `restaurant-service`,\n`reservation-service`, `review-service`).\n\n## Авторизация\n\n- `POST {{baseUrl}}/api/auth/login` возвращает `accessToken` (JWT).\n- Post-response скрипт сохраняет его в переменную окружения `accessToken`.\n- Защищённые запросы используют `Authorization: Bearer {{accessToken}}`.\n\n## Окружения\n\n- **local** — `http://localhost:8010` (Docker Compose, gateway на 8010).\n- **cloud** — `http://82.179.250.71:82` (k3d-кластер на сервере, nginx:82 → gateway).\n\n## Тестовый пользователь\n\n`doctest@example.com` / `secret123` (создан вручную).\n\n## Сквозной сценарий (папка E2E)\n\n1. Login → `accessToken`\n2. Users/me → `userId`\n3. Список ресторанов → `restaurantId`\n4. Столы ресторана → `tableId`\n5. Создать бронь → `reservationId`\n6. Отменить бронь\n7. Создать отзыв → rating\n",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Auth",
+      "description": "Аутентификация и управление пользователями.\n\n| Метод | Путь | Описание |\n|---|---|---|\n| POST | `/api/auth/login` | Вход, возвращает JWT |\n| POST | `/api/users` | Создать пользователя (нужен JWT) |\n| GET | `/api/users` | Список пользователей (нужен JWT) |\n| GET | `/api/users/me` | Профиль текущего пользователя (нужен JWT) |",
+      "item": [
+        {
+          "name": "Login",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"{{userPassword}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/auth/login",
+            "description": "Вход пользователя. Возвращает `accessToken`, который сохраняется в окружение."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('accessToken присутствует', () => pm.expect(body.accessToken).to.be.a('string').and.not.empty);",
+                  "if (body.accessToken) { pm.environment.set('accessToken', body.accessToken); }"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "200 — успешный вход",
+              "originalRequest": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"doctest@example.com\",\n  \"password\": \"secret123\"\n}"
+                },
+                "url": "{{baseUrl}}/api/auth/login"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"accessToken\": \"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyIjp7ImlkIjoxfSwi...\"\n}"
+            },
+            {
+              "name": "200 — неверный пароль (сообщение в теле)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"doctest@example.com\",\n  \"password\": \"wrong\"\n}"
+                },
+                "url": "{{baseUrl}}/api/auth/login"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"message\": \"Password or email is incorrect\"\n}"
+            },
+            {
+              "name": "200 — пользователь не найден (сообщение в теле)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"nobody@example.com\",\n  \"password\": \"x\"\n}"
+                },
+                "url": "{{baseUrl}}/api/auth/login"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"message\": \"User is not found\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Create user",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Doc User2\",\n  \"email\": \"doctest2@example.com\",\n  \"password\": \"secret123\"\n}"
+            },
+            "url": "{{baseUrl}}/api/users",
+            "description": "Создать пользователя. Требует JWT: gateway защищает `/api/users/*` (и сам `/api/users`). Возвращает созданного пользователя с `id`."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "if (body.id) { pm.environment.set('userId', body.id); }"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "200 — пользователь создан",
+              "originalRequest": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"fullName\": \"Doc User2\",\n  \"email\": \"doctest2@example.com\",\n  \"password\": \"secret123\"\n}"
+                },
+                "url": "{{baseUrl}}/api/users"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"fullName\": \"Doc User2\",\n  \"email\": \"doctest2@example.com\",\n  \"password\": \"$2a$08$7fjTRnUgNTIMDXbJAubGJOpLjEB3bdi5q5M9F2UPly0LylGbquHkO\",\n  \"id\": 2\n}"
+            },
+            {
+              "name": "401 — нет токена",
+              "originalRequest": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": { "mode": "raw", "raw": "{}" },
+                "url": "{{baseUrl}}/api/users"
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"message\": \"Unauthorized: no token provided\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Get users",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "url": "{{baseUrl}}/api/users",
+            "description": "Список пользователей. Требует JWT."
+          },
+          "response": [
+            {
+              "name": "200 — список пользователей",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/users"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "[\n  {\n    \"id\": 1,\n    \"fullName\": \"Doc Test\",\n    \"email\": \"doctest@example.com\",\n    \"password\": \"$2a$08$8xTj5kaJuSfcMNMwF9xGvOqkJt.FZj4CJ38pxul7VBvC2AM/wD6ES\"\n  },\n  {\n    \"id\": 2,\n    \"fullName\": \"Doc User2\",\n    \"email\": \"doctest2@example.com\",\n    \"password\": \"$2a$08$7fjTRnUgNTIMDXbJAubGJOpLjEB3bdi5q5M9F2UPly0LylGbquHkO\"\n  }\n]"
+            }
+          ]
+        },
+        {
+          "name": "Get current user (me)",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "url": "{{baseUrl}}/api/users/me",
+            "description": "Профиль текущего пользователя (берётся из JWT). Post-response сохраняет `userId`."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "if (body.id) { pm.environment.set('userId', body.id); }"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "200 — профиль",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/users/me"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"id\": 1,\n  \"fullName\": \"Doc Test\",\n  \"email\": \"doctest@example.com\",\n  \"password\": \"$2a$08$8xTj5kaJuSfcMNMwF9xGvOqkJt.FZj4CJ38pxul7VBvC2AM/wD6ES\"\n}"
+            },
+            {
+              "name": "401 — нет токена",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/users/me"
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"message\": \"Unauthorized: no token provided\"\n}"
+            },
+            {
+              "name": "403 — невалидный токен",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/users/me"
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"message\": \"Forbidden: invalid token\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Restaurants",
+      "description": "Каталог ресторанов: рестораны, столы, меню, фото.\nСоздание (POST) требует `X-Internal-Token` (внутренний токен сервисов), чтение — без авторизации.",
+      "item": [
+        {
+          "name": "List restaurants",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/restaurants?city=&district=&cuisineType=&priceCategory=&sort=",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "restaurants"],
+              "query": [
+                { "key": "city", "value": "Saint Petersburg", "disabled": true },
+                { "key": "district", "value": "Center", "disabled": true },
+                { "key": "cuisineType", "value": "European", "disabled": true },
+                { "key": "priceCategory", "value": "medium", "disabled": true },
+                { "key": "sort", "value": "price_asc", "disabled": true }
+              ]
+            },
+            "description": "Список ресторанов с фильтрами `city`, `district`, `cuisineType`, `priceCategory` и сортировкой `sort` (`price_asc` / `price_desc`)."
+          },
+          "response": [
+            {
+              "name": "200 — список ресторанов",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/restaurants"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "[\n  {\n    \"id\": 1,\n    \"name\": \"Doc Bistro\",\n    \"description\": \"Test restaurant for docs\",\n    \"address\": \"Nevsky 1\",\n    \"city\": \"Saint Petersburg\",\n    \"district\": \"Center\",\n    \"cuisineType\": \"European\",\n    \"priceCategory\": \"medium\",\n    \"phone\": \"+79990000000\",\n    \"openingTime\": \"10:00\",\n    \"closingTime\": \"23:00\"\n  }\n]"
+            }
+          ]
+        },
+        {
+          "name": "Get restaurant by id",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/restaurants/{{restaurantId}}",
+            "description": "Ресторан по id. Несуществующий id → пустое тело с кодом 204."
+          },
+          "response": [
+            {
+              "name": "200 — ресторан",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/restaurants/1"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"id\": 1,\n  \"name\": \"Doc Bistro\",\n  \"description\": \"Test restaurant for docs\",\n  \"address\": \"Nevsky 1\",\n  \"city\": \"Saint Petersburg\",\n  \"district\": \"Center\",\n  \"cuisineType\": \"European\",\n  \"priceCategory\": \"medium\",\n  \"phone\": \"+79990000000\",\n  \"openingTime\": \"10:00\",\n  \"closingTime\": \"23:00\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Get restaurant tables",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/restaurants/{{restaurantId}}/tables",
+            "description": "Столы ресторана. Post-response сохраняет `tableId` первого стола."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const list = pm.response.json();",
+                  "if (Array.isArray(list) && list.length) { pm.environment.set('tableId', list[0].id); }"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "200 — столы ресторана",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/restaurants/1/tables"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "[\n  {\n    \"id\": 1,\n    \"restaurantId\": 1,\n    \"tableNumber\": \"A1\",\n    \"capacity\": 4,\n    \"locationDescription\": \"Near window\",\n    \"status\": \"active\"\n  }\n]"
+            }
+          ]
+        },
+        {
+          "name": "Get restaurant menu",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/restaurants/{{restaurantId}}/menu",
+            "description": "Меню ресторана."
+          },
+          "response": [
+            {
+              "name": "200 — меню",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/restaurants/1/menu"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "[\n  {\n    \"id\": 1,\n    \"restaurantId\": 1,\n    \"name\": \"Pasta Carbonara\",\n    \"description\": \"Pasta with bacon and creamy sauce\",\n    \"price\": \"450.00\",\n    \"category\": \"Main course\",\n    \"isAvailable\": true\n  }\n]"
+            }
+          ]
+        },
+        {
+          "name": "Get restaurant photos",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/restaurants/{{restaurantId}}/photos",
+            "description": "Фотографии ресторана."
+          },
+          "response": [
+            {
+              "name": "200 — фото",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/restaurants/1/photos"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "[\n  {\n    \"id\": 1,\n    \"restaurantId\": 1,\n    \"photoUrl\": \"https://example.com/hall.jpg\",\n    \"caption\": \"Main hall\",\n    \"uploadedAt\": \"2026-12-18T12:05:11.446Z\"\n  }\n]"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Reservations",
+      "description": "Бронирование столов.\n\n- `POST /api/reservations` — создать бронь (JWT). Проверяет пользователя и стол через internal API соседних сервисов.\n- `DELETE /api/reservations/:id` — отменить бронь (JWT).\n- `GET /api/reservations` — список броней (JWT).",
+      "item": [
+        {
+          "name": "List reservations",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "url": "{{baseUrl}}/api/reservations",
+            "description": "Список броней. Требует JWT."
+          },
+          "response": [
+            {
+              "name": "200 — список броней",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/reservations"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "[\n  {\n    \"id\": 1,\n    \"userId\": 1,\n    \"tableId\": 1,\n    \"reservationDate\": \"2026-12-20\",\n    \"startTime\": \"18:00\",\n    \"endTime\": \"20:00\",\n    \"guestsCount\": 2,\n    \"status\": \"cancelled\",\n    \"createdAt\": \"2026-12-18T12:05:17.446Z\"\n  },\n  {\n    \"id\": 2,\n    \"userId\": 1,\n    \"tableId\": 1,\n    \"reservationDate\": \"2026-12-21\",\n    \"startTime\": \"19:00\",\n    \"endTime\": \"21:00\",\n    \"guestsCount\": 3,\n    \"status\": \"confirmed\",\n    \"createdAt\": \"2026-12-18T12:17:29.391Z\"\n  }\n]"
+            }
+          ]
+        },
+        {
+          "name": "Create reservation",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": {{userId}},\n  \"tableId\": {{tableId}},\n  \"reservationDate\": \"2026-12-22\",\n  \"startTime\": \"18:00\",\n  \"endTime\": \"20:00\",\n  \"guestsCount\": 2\n}"
+            },
+            "url": "{{baseUrl}}/api/reservations",
+            "description": "Создать бронь. Проверяет существование пользователя (auth-user-service) и стола (restaurant-service), затем публикует событие `reservation.created` в RabbitMQ. Post-response сохраняет `reservationId`."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "if (body.reservation && body.reservation.id) { pm.environment.set('reservationId', body.reservation.id); }"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "200 — бронь создана",
+              "originalRequest": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"userId\": 1,\n  \"tableId\": 1,\n  \"reservationDate\": \"2026-12-21\",\n  \"startTime\": \"19:00\",\n  \"endTime\": \"21:00\",\n  \"guestsCount\": 3\n}"
+                },
+                "url": "{{baseUrl}}/api/reservations"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"reservation\": {\n    \"userId\": 1,\n    \"tableId\": 1,\n    \"reservationDate\": \"2026-12-21\",\n    \"startTime\": \"19:00\",\n    \"endTime\": \"21:00\",\n    \"guestsCount\": 3,\n    \"status\": \"confirmed\",\n    \"id\": 2,\n    \"createdAt\": \"2026-12-18T12:17:29.391Z\"\n  }\n}"
+            },
+            {
+              "name": "200 — превышена вместимость стола (бизнес-ошибка в теле)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"userId\": 1,\n  \"tableId\": 1,\n  \"reservationDate\": \"2026-12-22\",\n  \"startTime\": \"18:00\",\n  \"endTime\": \"20:00\",\n  \"guestsCount\": 10\n}"
+                },
+                "url": "{{baseUrl}}/api/reservations"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"message\": \"Guests count exceeds table capacity. Max capacity: 4\",\n  \"error\": \"TABLE_CAPACITY_EXCEEDED\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Cancel reservation",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "url": "{{baseUrl}}/api/reservations/{{reservationId}}",
+            "description": "Отменить бронь (статус → `cancelled`), публикует `reservation.cancelled`."
+          },
+          "response": [
+            {
+              "name": "200 — бронь отменена",
+              "originalRequest": {
+                "method": "DELETE",
+                "url": "{{baseUrl}}/api/reservations/1"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"message\": \"Reservation cancelled\",\n  \"reservation\": {\n    \"id\": 1,\n    \"status\": \"cancelled\"\n  }\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Reviews",
+      "description": "Отзывы о ресторанах.\n\n- `POST /api/reviews` — создать отзыв (JWT). Рейтинг 1..5; один отзыв на пользователя и ресторан; публикует `review.created`.\n- `GET /api/reviews` — все отзывы (JWT).\n- `GET /api/reviews/restaurant/:restaurantId` — отзывы ресторана + средний рейтинг (без авторизации).",
+      "item": [
+        {
+          "name": "List reviews",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "url": "{{baseUrl}}/api/reviews",
+            "description": "Все отзывы. Требует JWT."
+          },
+          "response": [
+            {
+              "name": "200 — отзывы",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/reviews"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "[\n  {\n    \"id\": 1,\n    \"userId\": 1,\n    \"restaurantId\": 1,\n    \"rating\": 5,\n    \"comment\": \"Great place!\",\n    \"createdAt\": \"2026-12-18T12:05:17.865Z\"\n  }\n]"
+            }
+          ]
+        },
+        {
+          "name": "Create review",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": {{userId}},\n  \"restaurantId\": {{restaurantId}},\n  \"rating\": 5,\n  \"comment\": \"Great place!\"\n}"
+            },
+            "url": "{{baseUrl}}/api/reviews",
+            "description": "Создать отзыв. `rating` от 1 до 5; повторный отзыв того же пользователя на тот же ресторан вернёт `REVIEW_ALREADY_EXISTS`."
+          },
+          "response": [
+            {
+              "name": "200 — отзыв создан",
+              "originalRequest": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"userId\": 1,\n  \"restaurantId\": 1,\n  \"rating\": 5,\n  \"comment\": \"Great place!\"\n}"
+                },
+                "url": "{{baseUrl}}/api/reviews"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"success\": true,\n  \"review\": {\n    \"userId\": 1,\n    \"restaurantId\": 1,\n    \"rating\": 5,\n    \"comment\": \"Great place!\",\n    \"id\": 1,\n    \"createdAt\": \"2026-12-18T12:05:17.865Z\"\n  }\n}"
+            },
+            {
+              "name": "200 — отзыв уже существует (бизнес-ошибка в теле)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"userId\": 1,\n  \"restaurantId\": 1,\n  \"rating\": 4,\n  \"comment\": \"Again\"\n}"
+                },
+                "url": "{{baseUrl}}/api/reviews"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"message\": \"User already reviewed this restaurant\",\n  \"error\": \"REVIEW_ALREADY_EXISTS\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Get reviews by restaurant",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/reviews/restaurant/{{restaurantId}}",
+            "description": "Отзывы ресторана + `averageRating` и `totalReviews`."
+          },
+          "response": [
+            {
+              "name": "200 — отзывы ресторана",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/reviews/restaurant/1"
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [{ "key": "Content-Type", "value": "application/json" }],
+              "body": "{\n  \"restaurantId\": 1,\n  \"averageRating\": 5,\n  \"totalReviews\": 1,\n  \"reviews\": [\n    {\n      \"id\": 1,\n      \"userId\": 1,\n      \"restaurantId\": 1,\n      \"rating\": 5,\n      \"comment\": \"Great place!\",\n      \"createdAt\": \"2026-12-18T12:05:17.865Z\"\n    }\n  ]\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "E2E сценарий",
+      "description": "Сквозной сценарий: логин → профиль → ресторан → стол → бронь → отмена → отзыв. Запускается через Collection Runner; переменные `accessToken`, `userId`, `tableId`, `reservationId` подставляются скриптами.",
+      "item": [
+        {
+          "name": "1. Login",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{userEmail}}\",\n  \"password\": \"{{userPassword}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/auth/login"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('login 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.accessToken, 'accessToken').to.be.a('string');",
+                  "pm.environment.set('accessToken', body.accessToken);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2. Me",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": "{{baseUrl}}/api/users/me"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('me 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.id, 'userId').to.be.a('number');",
+                  "pm.environment.set('userId', body.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3. Список ресторанов",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/restaurants"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('restaurants 200', () => pm.response.to.have.status(200));",
+                  "const list = pm.response.json();",
+                  "pm.expect(list.length, 'есть ресторан').to.be.above(0);",
+                  "pm.environment.set('restaurantId', list[0].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4. Столы ресторана",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/restaurants/{{restaurantId}}/tables"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('tables 200', () => pm.response.to.have.status(200));",
+                  "const list = pm.response.json();",
+                  "pm.expect(list.length, 'есть стол').to.be.above(0);",
+                  "pm.environment.set('tableId', list[0].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5. Создать бронь",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": {{userId}},\n  \"tableId\": {{tableId}},\n  \"reservationDate\": \"2026-12-22\",\n  \"startTime\": \"18:00\",\n  \"endTime\": \"20:00\",\n  \"guestsCount\": 2\n}"
+            },
+            "url": "{{baseUrl}}/api/reservations"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('reservation 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.success, 'success').to.be.true;",
+                  "pm.environment.set('reservationId', body.reservation.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "6. Отменить бронь",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": "{{baseUrl}}/api/reservations/{{reservationId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('cancel 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.expect(body.success, 'success').to.be.true;"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "7. Отзыв о ресторане",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": {{userId}},\n  \"restaurantId\": {{restaurantId}},\n  \"rating\": 5,\n  \"comment\": \"Great place!\"\n}"
+            },
+            "url": "{{baseUrl}}/api/reviews"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('review 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "if (body.error === 'REVIEW_ALREADY_EXISTS') {",
+                  "  console.log('Отзыв уже существует — сценарий повторно запускался');",
+                  "} else {",
+                  "  pm.expect(body.success, 'success').to.be.true;",
+                  "  pm.environment.set('rating', body.review.rating);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8010" },
+    { "key": "userEmail", "value": "doctest@example.com" },
+    { "key": "userPassword", "value": "secret123" }
+  ]
+}
