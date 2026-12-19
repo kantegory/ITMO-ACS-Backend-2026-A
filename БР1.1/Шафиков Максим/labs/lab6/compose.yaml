@@ -1,0 +1,87 @@
+name: jobsearch-monitoring
+
+services:
+  grafana:
+    image: grafana/grafana:12.3.1
+    restart: unless-stopped
+    mem_limit: 160m
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/jobsearch.json:/etc/grafana/dashboards/jobsearch.json:ro
+      - grafana_data:/var/lib/grafana
+
+  prometheus:
+    image: prom/prometheus:v3.8.1
+    restart: unless-stopped
+    mem_limit: 128m
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=48h
+      - --storage.tsdb.retention.size=128MB
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+
+  node-exporter:
+    image: prom/node-exporter:v1.10.2
+    restart: unless-stopped
+    mem_limit: 48m
+    network_mode: host
+    pid: host
+    command:
+      - --path.rootfs=/host
+      - --web.listen-address=${NODE_EXPORTER_ADDRESS:?Set NODE_EXPORTER_ADDRESS}:9100
+    volumes:
+      - /:/host:ro,rslave
+
+  blackbox:
+    image: prom/blackbox-exporter:v0.28.0
+    restart: unless-stopped
+    mem_limit: 48m
+    command: ["--config.file=/etc/blackbox/config.yml"]
+    volumes:
+      - ./blackbox.yml:/etc/blackbox/config.yml:ro
+    networks:
+      - default
+      - application
+
+  loki:
+    image: grafana/loki:3.7.0
+    restart: unless-stopped
+    mem_limit: 192m
+    command: ["-config.file=/etc/loki/config.yml"]
+    volumes:
+      - ./loki.yml:/etc/loki/config.yml:ro
+      - loki_data:/loki
+
+  alloy:
+    image: grafana/alloy:v1.12.2
+    restart: unless-stopped
+    mem_limit: 128m
+    command: ["run", "--storage.path=/var/lib/alloy/data", "/etc/alloy/config.alloy"]
+    volumes:
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloy_data:/var/lib/alloy/data
+
+networks:
+  application:
+    external: true
+    name: jobsearch_default
+
+volumes:
+  grafana_data:
+  prometheus_data:
+  loki_data:
+  alloy_data:

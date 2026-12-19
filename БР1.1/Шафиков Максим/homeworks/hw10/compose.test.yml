@@ -1,0 +1,37 @@
+name: jobsearch-hw10-test
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: jobsearch
+      POSTGRES_USER: jobsearch
+      POSTGRES_PASSWORD: ${TEST_DB_PASSWORD:?Set TEST_DB_PASSWORD}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "jobsearch", "-d", "jobsearch"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+  api:
+    image: ${API_IMAGE:-jobsearch-hw10-api}
+    build:
+      context: ../../labs/lab1
+    environment:
+      DATABASE_URL: postgres://jobsearch:${TEST_DB_PASSWORD:?Set TEST_DB_PASSWORD}@db:5432/jobsearch?sslmode=disable
+      JWT_SECRET: ${TEST_JWT_SECRET:?Set TEST_JWT_SECRET}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  k6:
+    image: grafana/k6:1.6.1
+    profiles: [checks]
+    depends_on:
+      - api
+    volumes:
+      - ./jobsearch.k6.js:/test/jobsearch.k6.js:ro
+    environment:
+      BASE_URL: http://api:8080/v1
+      PROFILE: ${PROFILE:-smoke}
+      RATE_MULTIPLIER: ${RATE_MULTIPLIER:-1}

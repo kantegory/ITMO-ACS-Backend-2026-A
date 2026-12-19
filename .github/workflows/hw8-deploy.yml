@@ -1,0 +1,116 @@
+name: Deploy Job Search API
+
+on:
+  push:
+    branches: [lab7-hw8-hw10-lab8]
+    paths:
+      - '.github/workflows/hw8-deploy.yml'
+      - 'БР1.1/Шафиков Максим/labs/lab1/**'
+      - 'БР1.1/Шафиков Максим/homeworks/hw8/compose.ci.yml'
+      - 'БР1.1/Шафиков Максим/homeworks/hw9/docs/assets/*.json'
+      - 'БР1.1/Шафиков Максим/homeworks/hw10/compose.test.yml'
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Operation
+        type: choice
+        options: [deploy, rollback]
+        default: deploy
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jobsearch-hw8-vps
+  cancel-in-progress: false
+
+env:
+  API_DIR: БР1.1/Шафиков Максим/labs/lab1
+  HW_DIR: БР1.1/Шафиков Максим/homeworks
+  IMAGE: ghcr.io/mramfix/jobsearch-api
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/lab7-hw8-hw10-lab8' && inputs.operation != 'rollback'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: ${{ env.API_DIR }}/go.mod
+          cache-dependency-path: ${{ env.API_DIR }}/go.sum
+      - name: Check Go code
+        working-directory: ${{ env.API_DIR }}
+        run: |
+          go vet ./...
+          go test ./...
+      - name: Build Linux container
+        run: |
+          docker build --platform linux/amd64 --tag "$IMAGE:$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$API_DIR"
+      - name: Integration checks against PostgreSQL
+        run: |
+          set -euo pipefail
+          export API_IMAGE="$IMAGE:$GITHUB_SHA"
+          export TEST_DB_PASSWORD="$(openssl rand -hex 24)"
+          export TEST_JWT_SECRET="$(openssl rand -hex 32)"
+          compose() {
+            docker compose -f "$HW_DIR/hw10/compose.test.yml" -f "$HW_DIR/hw8/compose.ci.yml" "$@"
+          }
+          trap 'compose down --volumes' EXIT
+          compose up -d --no-build --wait db api
+          curl --retry 15 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:18080/v1/skills >/dev/null
+          npx --yes newman@6.2.1 run "$HW_DIR/hw9/docs/assets/jobsearch.postman_collection.json" \
+            -e "$HW_DIR/hw9/docs/assets/local.postman_environment.json" \
+            --env-var base_url=http://127.0.0.1:18080/v1
+      - name: Publish commit-tagged image
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push --platform linux/amd64 "$IMAGE:$GITHUB_SHA"
+
+  deliver:
+    if: >-
+      always() && github.ref == 'refs/heads/lab7-hw8-hw10-lab8' &&
+      (needs.build.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.operation == 'rollback'))
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      packages: read
+    environment: hw8-vps
+    steps:
+      - name: Deploy or roll back on VPS
+        shell: bash
+        env:
+          OPERATION: ${{ inputs.operation || 'deploy' }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOY_KEY: ${{ secrets.HW8_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.HW8_SSH_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ vars.HW8_SSH_HOST }}
+        run: |
+          set -euo pipefail
+          : "${DEPLOY_KEY:?Set HW8_SSH_KEY}" "${KNOWN_HOSTS:?Set HW8_SSH_KNOWN_HOSTS}" "${DEPLOY_HOST:?Set HW8_SSH_HOST}"
+          [[ "$DEPLOY_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf "$ssh_dir"' EXIT
+          umask 077
+          printf '%s\n' "$DEPLOY_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          deploy_ssh() {
+            ssh -T -i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes \
+              -o ConnectTimeout=15 -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile="$ssh_dir/known_hosts" -l jobsearch-ci "$DEPLOY_HOST" "$@"
+          }
+          if [[ "$OPERATION" == rollback ]]; then
+            deploy_ssh rollback
+          else
+            printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+            docker pull --platform linux/amd64 "$IMAGE:$GITHUB_SHA"
+            docker save "$IMAGE:$GITHUB_SHA" | gzip -1 | deploy_ssh "deploy $GITHUB_SHA"
+          fi
