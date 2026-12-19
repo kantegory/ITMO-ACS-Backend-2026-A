@@ -1,0 +1,52 @@
+---
+- name: Deploy application with Docker Compose
+  hosts: ubuntu_servers
+  become: true
+
+  tasks:
+    - name: Create application directory
+      ansible.builtin.file:
+        path: /opt/itmo-lab5
+        state: directory
+        mode: '0755'
+
+    - name: Copy Docker Compose configuration
+      ansible.builtin.copy:
+        src: files/compose.yaml
+        dest: /opt/itmo-lab5/compose.yaml
+        mode: '0644'
+
+    - name: Create application HTML page
+      ansible.builtin.copy:
+        dest: /opt/itmo-lab5/index.html
+        mode: '0644'
+        content: |
+          <!DOCTYPE html>
+          <html>
+          <head><title>ITMO Lab 5</title></head>
+          <body>
+            <h1>ITMO Ansible Lab 5</h1>
+            <p>Docker service deployed by Ansible!</p>
+          </body>
+          </html>
+
+    - name: Start Docker Compose application
+      community.docker.docker_compose_v2:
+        project_src: /opt/itmo-lab5
+        state: present
+        pull: missing
+
+    - name: Verify application response
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8088/
+        status_code: 200
+        return_content: true
+      register: app_response
+      retries: 5
+      delay: 2
+      until: app_response.status == 200
+
+    - name: Verify application content
+      ansible.builtin.assert:
+        that:
+          - "'Docker service deployed by Ansible!' in app_response.content"
