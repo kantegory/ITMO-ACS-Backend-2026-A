@@ -1,0 +1,104 @@
+# Overlay for ../lab2/docker-compose.yaml. Relative paths start at lab2.
+services:
+  node-exporter:
+    image: prom/node-exporter:v1.9.1
+    network_mode: host
+    pid: host
+    extra_hosts:
+      - "vm-host:host-gateway"
+    command:
+      - --path.rootfs=/host
+      - --web.listen-address=vm-host:9100
+    volumes:
+      - /:/host:ro,rslave
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ../lab6/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    extra_hosts:
+      - "vm-host:host-gateway"
+    networks: [backend, monitoring]
+    ports:
+      - "127.0.0.1:9090:9090"
+    restart: unless-stopped
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    volumes:
+      - ../lab6/alertmanager:/etc/alertmanager:ro
+      - alerts:/alertmanager
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --cluster.listen-address=
+    networks: [monitoring]
+    ports:
+      - "127.0.0.1:9093:9093"
+    restart: unless-stopped
+
+  mailhog:
+    image: mailhog/mailhog:v1.0.1
+    platform: linux/amd64
+    networks: [monitoring]
+    ports:
+      - "127.0.0.1:8025:8025"
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:3.5.3
+    volumes:
+      - ../lab6/loki.yml:/etc/loki/loki.yml:ro
+      - loki-data:/loki
+    command: -config.file=/etc/loki/loki.yml
+    networks: [monitoring]
+    ports:
+      - "127.0.0.1:3100:3100"
+    restart: unless-stopped
+
+  alloy:
+    image: grafana/alloy:v1.13.1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ../lab6/config.alloy:/etc/alloy/config.alloy:ro
+      - positions:/var/lib/alloy/data
+    environment:
+      ALLOY_PROJECT_FILTER: ${ALLOY_PROJECT_FILTER:-.*}
+    command: run --storage.path=/var/lib/alloy/data /etc/alloy/config.alloy
+    depends_on: [loki]
+    networks: [monitoring]
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-lab6}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/booking.json
+    volumes:
+      - ../lab6/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../lab6/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on: [prometheus, loki]
+    networks: [monitoring]
+    restart: unless-stopped
+
+networks:
+  monitoring:
+
+volumes:
+  prometheus-data:
+  alerts:
+  loki-data:
+  positions:
+  grafana-data:

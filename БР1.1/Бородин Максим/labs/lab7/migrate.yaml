@@ -1,0 +1,38 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  namespace: booking
+  generateName: migrate-DATABASE-
+  labels: {app.kubernetes.io/part-of: booking}
+spec:
+  ttlSecondsAfterFinished: 1800
+  backoffLimit: 1
+  activeDeadlineSeconds: 160
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: registry.invalid/booking/migrate:release
+          args:
+            - -path=/migrations/DATABASE
+            - -database=postgres://$(DB_USER):$(DB_PASSWORD)@$(DB_HOST):6432/$(DB_NAME)?sslmode=verify-full&sslrootcert=/etc/yc/RootCA.pem
+            - up
+          envFrom:
+            - configMapRef: {name: booking-cloud}
+            - secretRef: {name: db-DATABASE}
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {cpu: 250m, memory: 128Mi}
+          securityContext:
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+          volumeMounts:
+            - {name: ca, mountPath: /etc/yc, readOnly: true}
+      volumes:
+        - name: ca
+          configMap: {name: yc-ca}

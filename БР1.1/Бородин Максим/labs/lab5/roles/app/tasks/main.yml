@@ -1,0 +1,59 @@
+---
+- name: Создать каталог приложения
+  ansible.builtin.file:
+    path: "{{ root }}"
+    state: directory
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: "0750"
+
+- name: Подготовить приложение
+  become: false
+  block:
+    - name: Обновить репозиторий
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ root }}/repo"
+        version: main
+        single_branch: true
+      register: checkout
+
+    - name: Сгенерировать ключи при первом запуске
+      ansible.builtin.shell: |
+        set -eu
+        umask 077
+        password=$(openssl rand -hex 24)
+        key=$(openssl rand -hex 32)
+        grafana=$(openssl rand -hex 16)
+        printf 'DB_PASSWORD=%s\nJWT_SECRET=%s\nGRAFANA_PASSWORD=%s\n' "$password" "$key" "$grafana" > .env
+      args:
+        chdir: "{{ root }}"
+        creates: "{{ root }}/.env"
+      no_log: true
+      register: keys
+
+    - name: Прочитать запущенную версию
+      ansible.builtin.command: cat current.sha
+      args:
+        chdir: "{{ root }}"
+      register: current
+      changed_when: false
+      failed_when: current.rc not in [0, 1]
+
+    - name: Проверить доступность шлюза
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8080/health
+        timeout: 5
+      register: gateway
+      failed_when: false
+
+    - name: Запустить сервисы
+      ansible.builtin.command:
+        argv:
+          - bash
+          - "{{ root }}/repo/{{ student }}/homeworks/hw6/scripts/deploy.sh"
+          - "{{ checkout.after }}"
+      environment:
+        DEPLOY_PATH: "{{ root }}"
+      when: current.stdout != checkout.after or keys.changed or gateway.status != 200
+      changed_when: true

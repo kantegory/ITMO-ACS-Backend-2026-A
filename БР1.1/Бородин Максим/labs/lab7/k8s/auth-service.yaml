@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-service
+spec:
+  selector:
+    matchLabels: &labels
+      app.kubernetes.io/name: auth-service
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      containers:
+        - name: app
+          image: registry.invalid/booking/auth-service:release
+          ports:
+            - {name: http, containerPort: 8081}
+          env:
+            - {name: SERVER_PORT, value: "8081"}
+          envFrom:
+            - configMapRef: {name: booking-config}
+            - configMapRef: {name: booking-cloud}
+            - secretRef: {name: db-auth}
+            - secretRef: {name: jwt}
+            - secretRef: {name: sentry, optional: true}
+          resources:
+            requests: {cpu: 150m, memory: 64Mi}
+            limits: {cpu: 600m, memory: 192Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-service
+  labels:
+    app.kubernetes.io/name: auth-service
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: auth-service
+  ports:
+    - {name: http, port: 8081, targetPort: http}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: auth-service
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: auth-service

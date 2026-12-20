@@ -1,0 +1,1684 @@
+{
+  "info": {
+    "name": "Бронирование столиков",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Выберите окружение local или cloud и задайте baseUrl без завершающего слеша. Для полного прогона нужны adminEmail и adminPassword тестового администратора. На готовом стенде достаточно указать restaurantId и запустить только папку E2E. Регистрация создаёт нового пользователя, вход сохраняет JWT в accessToken. Токен администратора хранится отдельно. Ответы в Examples получены локально, JWT заменён переменной."
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "00. API Gateway",
+      "description": "Проверка готовности шлюза и его прямых зависимостей.",
+      "item": [
+        {
+          "name": "Проверка готовности",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/health",
+            "description": "Проверка зависимостей с тайм-аутом 2 секунды.\n\nОшибки\n\n- 404 — Маршрут закрыт на внешнем Ingress",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Проверка готовности — 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('ok');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "01. Auth Service",
+      "description": "Регистрация временного пользователя и получение JWT.",
+      "item": [
+        {
+          "name": "Регистрация",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/register",
+            "description": "Передайте почту и пароль. Новый пользователь получает роль user.\n\nОшибки\n\n- 400 — Неверные данные или JSON\n- 409 — Этот адрес уже зарегистрирован",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set('email', 'guest-' + pm.variables.replaceIn('{{$guid}}') + '@example.test');",
+                  "pm.environment.set('password', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Регистрация — 201', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.role).to.eql('user');",
+                  "  pm.expect(body.id).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "201 Created",
+              "originalRequest": {
+                "method": "POST",
+                "url": "{{baseUrl}}/register",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"e20b0431-7691-4a7d-87e3-9a00c7771028\",\n  \"email\": \"postman-5f648f890d@example.test\",\n  \"role\": \"user\",\n  \"created_at\": \"2026-12-20T18:14:31.467292293Z\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "409 EMAIL_EXISTS",
+              "originalRequest": {
+                "method": "POST",
+                "url": "{{baseUrl}}/register",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Conflict",
+              "code": 409,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"code\": \"EMAIL_EXISTS\",\n  \"message\": \"email already exists\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Вход",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/login",
+            "description": "Вход по почте и паролю. Ответ содержит JWT в поле token.\n\nОшибки\n\n- 400 — Неверные данные или JSON\n- 401 — Неверная почта или пароль",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Вход — 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.token).to.be.a('string').and.not.empty;",
+                  "  pm.environment.set('accessToken', body.token);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "POST",
+                "url": "{{baseUrl}}/login",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"token\": \"{{accessToken}}\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "401 INVALID_CREDENTIALS",
+              "originalRequest": {
+                "method": "POST",
+                "url": "{{baseUrl}}/login",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{wrongPassword}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"code\": \"INVALID_CREDENTIALS\",\n  \"message\": \"invalid credentials\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Мой профиль",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/profile",
+            "description": "Возвращает данные по идентификатору из JWT. Роль — user или admin.\n\nОшибки\n\n- 401 — Нет действующего JWT\n- 404 — Объект не найден"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Мой профиль — 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.email).to.eql(pm.environment.get('email'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/profile"
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"e20b0431-7691-4a7d-87e3-9a00c7771028\",\n  \"email\": \"postman-5f648f890d@example.test\",\n  \"role\": \"user\",\n  \"created_at\": \"2026-12-20T18:14:31.467292Z\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "401 UNAUTHORIZED",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/profile",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"code\": \"UNAUTHORIZED\",\n  \"message\": \"missing or invalid token\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "02. Администратор",
+      "description": "Вход с adminEmail и adminPassword. Подготовка ресторана и столика для остальных запросов. Просмотр броней всех пользователей.",
+      "item": [
+        {
+          "name": "Вход администратора",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/login",
+            "description": "Вход по почте и паролю. Ответ содержит JWT в поле token.\n\nОшибки\n\n- 400 — Неверные данные или JSON\n- 401 — Неверная почта или пароль",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Вход администратора — 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.token).to.be.a('string').and.not.empty;",
+                  "  pm.environment.set('adminToken', body.token);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Добавить ресторан",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/admin/restaurants",
+            "description": "Укажите название и ценовую категорию от 1 до 3. Можно добавить описание, кухню и расположение. Роль — admin.\n\nОшибки\n\n- 400 — Неверные данные или JSON\n- 401 — Нет действующего JWT\n- 403 — Не подходит роль",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Маяк\",\n  \"description\": \"Семейное кафе у метро\",\n  \"cuisine_type\": \"Итальянская\",\n  \"location\": \"Петроградская\",\n  \"price_range\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Добавить ресторан — 201', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.id).to.be.a('string');",
+                  "  pm.environment.set('restaurantId', body.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "201 Created",
+              "originalRequest": {
+                "method": "POST",
+                "url": "{{baseUrl}}/admin/restaurants",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{adminToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Маяк\",\n  \"description\": \"Семейное кафе у метро\",\n  \"cuisine_type\": \"Итальянская\",\n  \"location\": \"Петроградская\",\n  \"price_range\": 2\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"c13fb6a3-41be-484c-880d-73333418c98a\",\n  \"name\": \"Маяк\",\n  \"description\": \"Семейное кафе у метро\",\n  \"cuisine_type\": \"Итальянская\",\n  \"location\": \"Петроградская\",\n  \"price_range\": 2,\n  \"created_at\": \"2026-12-20T18:14:31.390863335Z\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Добавить столик",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/admin/restaurants/{{restaurantId}}/tables",
+            "description": "Номер уникален в пределах ресторана. Номер и вместимость должны быть положительными. Роль — admin.\n\n- id — UUID ресторана\n\nОшибки\n\n- 400 — Неверные данные или JSON\n- 401 — Нет действующего JWT\n- 403 — Не подходит роль\n- 404 — Объект не найден",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"capacity\": 4,\n  \"table_number\": 3\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Добавить столик — 201', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.restaurant_id).to.eql(pm.environment.get('restaurantId'));",
+                  "  pm.environment.set('tableId', body.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "201 Created",
+              "originalRequest": {
+                "method": "POST",
+                "url": "{{baseUrl}}/admin/restaurants/{{restaurantId}}/tables",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{adminToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"capacity\": 4,\n  \"table_number\": 3\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"f91dd47b-8b9d-4972-82a8-e31069ebb50e\",\n  \"restaurant_id\": \"c13fb6a3-41be-484c-880d-73333418c98a\",\n  \"table_number\": 3,\n  \"capacity\": 4\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Все бронирования",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/admin/bookings?status=pending",
+            "description": "Список броней всех пользователей. Фильтр по статусу необязателен. Роль — admin.\n\n- status — Статус брони\n- limit — Размер страницы\n- offset — Сколько записей пропустить\n\nОшибки\n\n- 401 — Нет действующего JWT\n- 403 — Не подходит роль",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{adminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Все бронирования — 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.items).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/admin/bookings?status=pending",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{adminToken}}",
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"items\": [\n    {\n      \"id\": \"b94d3419-7928-4c6b-950f-60b9309b01b7\",\n      \"user_id\": \"e20b0431-7691-4a7d-87e3-9a00c7771028\",\n      \"table_id\": \"f91dd47b-8b9d-4972-82a8-e31069ebb50e\",\n      \"booked_date\": \"2026-12-21\",\n      \"time_from\": \"18:00\",\n      \"time_to\": \"19:00\",\n      \"guests_count\": 2,\n      \"status\": \"pending\",\n      \"created_at\": \"2026-12-20T18:14:31.79344Z\"\n    }\n  ],\n  \"total\": 1\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "403 FORBIDDEN",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/admin/bookings?status=pending",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                }
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/plain; charset=utf-8"
+                }
+              ],
+              "body": "{\n  \"code\": \"FORBIDDEN\",\n  \"message\": \"insufficient permissions\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "03. Restaurant Service",
+      "description": "Каталог открыт всем. Отзыв можно оставить после входа с ролью user.",
+      "item": [
+        {
+          "name": "Поиск ресторанов",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/restaurants?limit=20&offset=0",
+            "description": "Фильтры сочетаются по И. Поиск по подстроке без учёта регистра. Новые рестораны идут первыми.\n\n- search — Часть названия\n- cuisine — Кухня\n- location — Местоположение\n- price_range — Ценовая категория\n- limit — Размер страницы\n- offset — Сколько записей пропустить",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Поиск ресторанов — 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.total).to.be.above(0);",
+                  "  if (!pm.environment.get('restaurantId')) pm.environment.set('restaurantId', body.items[0].id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/restaurants?limit=20&offset=0",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"items\": [\n    {\n      \"id\": \"c13fb6a3-41be-484c-880d-73333418c98a\",\n      \"name\": \"Маяк\",\n      \"cuisine_type\": \"Итальянская\",\n      \"location\": \"Петроградская\",\n      \"price_range\": 2,\n      \"avg_rating\": 0,\n      \"created_at\": \"2026-12-20T18:14:31.390863Z\"\n    }\n  ],\n  \"total\": 1\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Карточка ресторана",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/restaurants/{{restaurantId}}",
+            "description": "Описание, фотографии и средняя оценка. Если отзывов нет, avg_rating равен нулю.\n\n- id — UUID ресторана\n\nОшибки\n\n- 404 — Объект не найден",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Карточка ресторана — 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.id).to.eql(pm.environment.get('restaurantId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/restaurants/{{restaurantId}}",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"c13fb6a3-41be-484c-880d-73333418c98a\",\n  \"name\": \"Маяк\",\n  \"description\": \"Семейное кафе у метро\",\n  \"cuisine_type\": \"Итальянская\",\n  \"location\": \"Петроградская\",\n  \"price_range\": 2,\n  \"avg_rating\": 0,\n  \"photos\": [],\n  \"created_at\": \"2026-12-20T18:14:31.390863Z\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "404 NOT_FOUND",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/restaurants/d4744ee9-07d3-47fb-90dd-a08e3a3dccd1",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "status": "Not Found",
+              "code": 404,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"code\": \"NOT_FOUND\",\n  \"message\": \"not found\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Меню",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/restaurants/{{restaurantId}}/menu",
+            "description": "Список блюд выбранного ресторана с ценой и категорией.\n\n- id — UUID ресторана\n\nОшибки\n\n- 404 — Объект не найден",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Меню — 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.items).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/restaurants/{{restaurantId}}/menu",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"items\": []\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Оставить отзыв",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/restaurants/{{restaurantId}}/reviews",
+            "description": "Оценка от 1 до 5, комментарий необязателен. Один отзыв на ресторан для каждого пользователя. Роль — user.\n\n- id — UUID ресторана\n\nОшибки\n\n- 400 — Неверные данные или JSON\n- 401 — Нет действующего JWT\n- 403 — Не подходит роль\n- 404 — Объект не найден\n- 409 — Повторный отзыв",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"rating\": 5,\n  \"comment\": \"Рекомендую пасту\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Оставить отзыв — 201', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.rating).to.eql(5);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "201 Created",
+              "originalRequest": {
+                "method": "POST",
+                "url": "{{baseUrl}}/restaurants/{{restaurantId}}/reviews",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"rating\": 5,\n  \"comment\": \"Рекомендую пасту\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"bc78970f-195e-4f70-b316-05e32a341a4d\",\n  \"user_id\": \"e20b0431-7691-4a7d-87e3-9a00c7771028\",\n  \"restaurant_id\": \"c13fb6a3-41be-484c-880d-73333418c98a\",\n  \"rating\": 5,\n  \"comment\": \"Рекомендую пасту\",\n  \"created_at\": \"2026-12-20T18:14:31.72531646Z\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "409 REVIEW_EXISTS",
+              "originalRequest": {
+                "method": "POST",
+                "url": "{{baseUrl}}/restaurants/{{restaurantId}}/reviews",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"rating\": 5,\n  \"comment\": \"Рекомендую пасту\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Conflict",
+              "code": 409,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"code\": \"REVIEW_EXISTS\",\n  \"message\": \"review already exists\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Отзывы",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/restaurants/{{restaurantId}}/reviews?limit=20&offset=0",
+            "description": "Список отзывов о ресторане с оценками и общим количеством.\n\n- id — UUID ресторана\n- limit — Размер страницы\n- offset — Сколько записей пропустить\n\nОшибки\n\n- 404 — Объект не найден",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Отзывы — 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.items).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/restaurants/{{restaurantId}}/reviews?limit=20&offset=0",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"items\": [\n    {\n      \"id\": \"bc78970f-195e-4f70-b316-05e32a341a4d\",\n      \"user_id\": \"e20b0431-7691-4a7d-87e3-9a00c7771028\",\n      \"restaurant_id\": \"c13fb6a3-41be-484c-880d-73333418c98a\",\n      \"rating\": 5,\n      \"comment\": \"Рекомендую пасту\",\n      \"created_at\": \"2026-12-20T18:14:31.725316Z\"\n    }\n  ],\n  \"total\": 1\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "04. Booking Service",
+      "description": "Для создания, просмотра и отмены брони нужен accessToken с ролью user. Столик выбирается на завтра.",
+      "item": [
+        {
+          "name": "Доступность столиков",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/restaurants/{{restaurantId}}/tables/availability?date={{date}}&time_from=18:00&time_to=19:00&guests=2",
+            "description": "Ответ содержит и занятые столики. Без обеих границ интервала проверка пересечений пропускается, is_available будет true.\n\n- id — UUID ресторана\n- date — Дата визита\n- time_from — Начало интервала\n- time_to — Конец интервала\n- guests — Минимальная вместимость\n\nОшибки\n\n- 400 — Неверные данные или JSON\n- 404 — Объект не найден",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set('date', new Date(Date.now() + 86400000).toISOString().slice(0, 10));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Доступность столиков — 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  const table = body.tables.find(t => t.is_available && t.capacity >= 2);",
+                  "  pm.expect(table, 'Нужен свободный столик на двоих').to.exist;",
+                  "  pm.environment.set('tableId', table.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/restaurants/{{restaurantId}}/tables/availability?date={{date}}&time_from=18:00&time_to=19:00&guests=2",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"tables\": [\n    {\n      \"id\": \"f91dd47b-8b9d-4972-82a8-e31069ebb50e\",\n      \"restaurant_id\": \"c13fb6a3-41be-484c-880d-73333418c98a\",\n      \"table_number\": 3,\n      \"capacity\": 4,\n      \"is_available\": true\n    }\n  ]\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "400 INVALID_REQUEST",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/restaurants/{{restaurantId}}/tables/availability",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"code\": \"INVALID_REQUEST\",\n  \"message\": \"invalid request\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Забронировать столик",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/bookings",
+            "description": "Передайте UUID столика, дату, время начала и конца, число гостей в пределах вместимости. Начальный статус pending. Роль — user.\n\nОшибки\n\n- 400 — Неверные данные или JSON\n- 401 — Нет действующего JWT\n- 403 — Не подходит роль\n- 404 — Объект не найден\n- 409 — Конфликт по времени",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"table_id\": \"{{tableId}}\",\n  \"booked_date\": \"{{date}}\",\n  \"time_from\": \"18:00\",\n  \"time_to\": \"19:00\",\n  \"guests_count\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Забронировать столик — 201', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('pending');",
+                  "  pm.expect(body.table_id).to.eql(pm.environment.get('tableId'));",
+                  "  pm.environment.set('bookingId', body.id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "201 Created",
+              "originalRequest": {
+                "method": "POST",
+                "url": "{{baseUrl}}/bookings",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"table_id\": \"{{tableId}}\",\n  \"booked_date\": \"{{date}}\",\n  \"time_from\": \"18:00\",\n  \"time_to\": \"19:00\",\n  \"guests_count\": 2\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"b94d3419-7928-4c6b-950f-60b9309b01b7\",\n  \"user_id\": \"e20b0431-7691-4a7d-87e3-9a00c7771028\",\n  \"table_id\": \"f91dd47b-8b9d-4972-82a8-e31069ebb50e\",\n  \"booked_date\": \"2026-12-21\",\n  \"time_from\": \"18:00\",\n  \"time_to\": \"19:00\",\n  \"guests_count\": 2,\n  \"status\": \"pending\",\n  \"created_at\": \"2026-12-20T18:14:31.793440293Z\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "409 TABLE_ALREADY_BOOKED",
+              "originalRequest": {
+                "method": "POST",
+                "url": "{{baseUrl}}/bookings",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"table_id\": \"{{tableId}}\",\n  \"booked_date\": \"{{date}}\",\n  \"time_from\": \"18:00\",\n  \"time_to\": \"19:00\",\n  \"guests_count\": 2\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Conflict",
+              "code": 409,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"code\": \"TABLE_ALREADY_BOOKED\",\n  \"message\": \"table already booked for this time\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Мои бронирования",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/bookings/my?limit=20&offset=0",
+            "description": "История пользователя, включая отменённые брони. Сортировка от новых к старым. Роль — user.\n\n- limit — Размер страницы\n- offset — Сколько записей пропустить\n\nОшибки\n\n- 401 — Нет действующего JWT\n- 403 — Не подходит роль"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Мои бронирования — 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.items.map(b => b.id)).to.include(pm.environment.get('bookingId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "GET",
+                "url": "{{baseUrl}}/bookings/my?limit=20&offset=0"
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"items\": [\n    {\n      \"id\": \"b94d3419-7928-4c6b-950f-60b9309b01b7\",\n      \"user_id\": \"e20b0431-7691-4a7d-87e3-9a00c7771028\",\n      \"table_id\": \"f91dd47b-8b9d-4972-82a8-e31069ebb50e\",\n      \"booked_date\": \"2026-12-21\",\n      \"time_from\": \"18:00\",\n      \"time_to\": \"19:00\",\n      \"guests_count\": 2,\n      \"status\": \"pending\",\n      \"created_at\": \"2026-12-20T18:14:31.79344Z\"\n    }\n  ],\n  \"total\": 1\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Отменить бронь",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/bookings/{{bookingId}}/cancel",
+            "description": "Отменить бронь может только её владелец. Передайте UUID брони в пути. Роль — user.\n\n- id — UUID брони\n\nОшибки\n\n- 401 — Нет действующего JWT\n- 403 — Не подходит роль или бронь принадлежит другому пользователю\n- 404 — Объект не найден\n- 409 — Бронь уже отменена"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Отменить бронь — 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('cancelled');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "200 OK",
+              "originalRequest": {
+                "method": "POST",
+                "url": "{{baseUrl}}/bookings/{{bookingId}}/cancel"
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"status\": \"cancelled\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "409 BOOKING_NOT_CANCELLABLE",
+              "originalRequest": {
+                "method": "POST",
+                "url": "{{baseUrl}}/bookings/{{bookingId}}/cancel"
+              },
+              "status": "Conflict",
+              "code": 409,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"code\": \"BOOKING_NOT_CANCELLABLE\",\n  \"message\": \"booking cannot be cancelled\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "E2E",
+      "description": "Полный цикл бронирования с проверкой конфликта времени. Нужен ресторан со свободным столиком на двоих. Если restaurantId пуст, выбирается первый ресторан из каталога.",
+      "item": [
+        {
+          "name": "Регистрация",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/register",
+            "description": "Передайте почту и пароль. Новый пользователь получает роль user.\n\nОшибки\n\n- 400 — Неверные данные или JSON\n- 409 — Этот адрес уже зарегистрирован",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set('email', 'guest-' + pm.variables.replaceIn('{{$guid}}') + '@example.test');",
+                  "pm.environment.set('password', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Регистрация — 201', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.role).to.eql('user');",
+                  "  pm.expect(body.id).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Вход",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/login",
+            "description": "Вход по почте и паролю. Ответ содержит JWT в поле token.\n\nОшибки\n\n- 400 — Неверные данные или JSON\n- 401 — Неверная почта или пароль",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Вход — 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.token).to.be.a('string').and.not.empty;",
+                  "  pm.environment.set('accessToken', body.token);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Мой профиль",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/profile",
+            "description": "Возвращает данные по идентификатору из JWT. Роль — user или admin.\n\nОшибки\n\n- 401 — Нет действующего JWT\n- 404 — Объект не найден"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Мой профиль — 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.email).to.eql(pm.environment.get('email'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Поиск ресторанов",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/restaurants?limit=20&offset=0",
+            "description": "Фильтры сочетаются по И. Поиск по подстроке без учёта регистра. Новые рестораны идут первыми.\n\n- search — Часть названия\n- cuisine — Кухня\n- location — Местоположение\n- price_range — Ценовая категория\n- limit — Размер страницы\n- offset — Сколько записей пропустить",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Поиск ресторанов — 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.total).to.be.above(0);",
+                  "  if (!pm.environment.get('restaurantId')) pm.environment.set('restaurantId', body.items[0].id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Карточка ресторана",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/restaurants/{{restaurantId}}",
+            "description": "Описание, фотографии и средняя оценка. Если отзывов нет, avg_rating равен нулю.\n\n- id — UUID ресторана\n\nОшибки\n\n- 404 — Объект не найден",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Карточка ресторана — 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.id).to.eql(pm.environment.get('restaurantId'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Меню",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/restaurants/{{restaurantId}}/menu",
+            "description": "Список блюд выбранного ресторана с ценой и категорией.\n\n- id — UUID ресторана\n\nОшибки\n\n- 404 — Объект не найден",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Меню — 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.items).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Отзывы",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/restaurants/{{restaurantId}}/reviews?limit=20&offset=0",
+            "description": "Список отзывов о ресторане с оценками и общим количеством.\n\n- id — UUID ресторана\n- limit — Размер страницы\n- offset — Сколько записей пропустить\n\nОшибки\n\n- 404 — Объект не найден",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Отзывы — 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.items).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Доступность столиков",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/restaurants/{{restaurantId}}/tables/availability?date={{date}}&time_from=18:00&time_to=19:00&guests=2",
+            "description": "Ответ содержит и занятые столики. Без обеих границ интервала проверка пересечений пропускается, is_available будет true.\n\n- id — UUID ресторана\n- date — Дата визита\n- time_from — Начало интервала\n- time_to — Конец интервала\n- guests — Минимальная вместимость\n\nОшибки\n\n- 400 — Неверные данные или JSON\n- 404 — Объект не найден",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set('date', new Date(Date.now() + 86400000).toISOString().slice(0, 10));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Доступность столиков — 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  const table = body.tables.find(t => t.is_available && t.capacity >= 2);",
+                  "  pm.expect(table, 'Нужен свободный столик на двоих').to.exist;",
+                  "  pm.environment.set('tableId', table.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Забронировать столик",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/bookings",
+            "description": "Передайте UUID столика, дату, время начала и конца, число гостей в пределах вместимости. Начальный статус pending. Роль — user.\n\nОшибки\n\n- 400 — Неверные данные или JSON\n- 401 — Нет действующего JWT\n- 403 — Не подходит роль\n- 404 — Объект не найден\n- 409 — Конфликт по времени",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"table_id\": \"{{tableId}}\",\n  \"booked_date\": \"{{date}}\",\n  \"time_from\": \"18:00\",\n  \"time_to\": \"19:00\",\n  \"guests_count\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Забронировать столик — 201', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('pending');",
+                  "  pm.expect(body.table_id).to.eql(pm.environment.get('tableId'));",
+                  "  pm.environment.set('bookingId', body.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Проверка конфликта времени",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/bookings",
+            "description": "Передайте UUID столика, дату, время начала и конца, число гостей в пределах вместимости. Начальный статус pending. Роль — user.\n\nОшибки\n\n- 400 — Неверные данные или JSON\n- 401 — Нет действующего JWT\n- 403 — Не подходит роль\n- 404 — Объект не найден\n- 409 — Конфликт по времени",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"table_id\": \"{{tableId}}\",\n  \"booked_date\": \"{{date}}\",\n  \"time_from\": \"18:00\",\n  \"time_to\": \"19:00\",\n  \"guests_count\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Проверка конфликта времени — 409', () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.code).to.eql('TABLE_ALREADY_BOOKED');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Мои бронирования",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/bookings/my?limit=20&offset=0",
+            "description": "История пользователя, включая отменённые брони. Сортировка от новых к старым. Роль — user.\n\n- limit — Размер страницы\n- offset — Сколько записей пропустить\n\nОшибки\n\n- 401 — Нет действующего JWT\n- 403 — Не подходит роль"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Мои бронирования — 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.items.map(b => b.id)).to.include(pm.environment.get('bookingId'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Отменить бронь",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/bookings/{{bookingId}}/cancel",
+            "description": "Отменить бронь может только её владелец. Передайте UUID брони в пути. Роль — user.\n\n- id — UUID брони\n\nОшибки\n\n- 401 — Нет действующего JWT\n- 403 — Не подходит роль или бронь принадлежит другому пользователю\n- 404 — Объект не найден\n- 409 — Бронь уже отменена"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Отменить бронь — 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.status).to.eql('cancelled');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

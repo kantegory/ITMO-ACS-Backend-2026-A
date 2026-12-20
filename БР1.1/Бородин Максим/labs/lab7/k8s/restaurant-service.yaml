@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: restaurant-service
+spec:
+  selector:
+    matchLabels: &labels
+      app.kubernetes.io/name: restaurant-service
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      containers:
+        - name: app
+          image: registry.invalid/booking/restaurant-service:release
+          ports:
+            - {name: http, containerPort: 8082}
+          env:
+            - {name: SERVER_PORT, value: "8082"}
+          envFrom:
+            - configMapRef: {name: booking-config}
+            - configMapRef: {name: booking-cloud}
+            - secretRef: {name: db-restaurant}
+            - secretRef: {name: sentry, optional: true}
+          resources:
+            requests: {cpu: 100m, memory: 96Mi}
+            limits: {cpu: 450m, memory: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: restaurant-service
+  labels:
+    app.kubernetes.io/name: restaurant-service
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: restaurant-service
+  ports:
+    - {name: http, port: 8082, targetPort: http}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: restaurant-service
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: restaurant-service
