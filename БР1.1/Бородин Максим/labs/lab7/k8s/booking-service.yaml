@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: booking-service
+spec:
+  selector:
+    matchLabels: &labels
+      app.kubernetes.io/name: booking-service
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      containers:
+        - name: app
+          image: registry.invalid/booking/booking-service:release
+          ports:
+            - {name: http, containerPort: 8083}
+          env:
+            - {name: SERVER_PORT, value: "8083"}
+          envFrom:
+            - configMapRef: {name: booking-config}
+            - configMapRef: {name: booking-cloud}
+            - secretRef: {name: db-booking}
+            - secretRef: {name: kafka-producer}
+            - secretRef: {name: sentry, optional: true}
+          resources:
+            requests: {cpu: 125m, memory: 96Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: booking-service
+  labels:
+    app.kubernetes.io/name: booking-service
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: booking-service
+  ports:
+    - {name: http, port: 8083, targetPort: http}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: booking-service
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: booking-service
