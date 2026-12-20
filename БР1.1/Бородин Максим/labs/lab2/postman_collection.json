@@ -1,12 +1,14 @@
 {
   "info": {
     "name": "Lab2 Restaurant Booking Microservices",
-    "description": "End-to-end scenario for lab2 through api-gateway: register, login, create restaurant and table, browse, book, review, cancel.",
+    "description": "Set adminEmail and adminPassword for a test admin. End-to-end scenario for lab2 through api-gateway: register, login, create restaurant and table, browse, book, review, cancel.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
     { "key": "baseUrl", "value": "http://localhost:8080", "type": "string" },
-    { "key": "jwtSecret", "value": "supersecretkey", "type": "string" },
+    { "key": "adminEmail", "value": "", "type": "string" },
+    { "key": "adminPassword", "value": "", "type": "string" },
+    { "key": "bookingDate", "value": "", "type": "string" },
     { "key": "userEmail", "value": "", "type": "string" },
     { "key": "userToken", "value": "", "type": "string" },
     { "key": "adminToken", "value": "", "type": "string" },
@@ -16,34 +18,23 @@
   ],
   "item": [
     {
-      "name": "00. Prepare admin token",
+      "name": "00. Login admin",
       "event": [
-        {
-          "listen": "prerequest",
-          "script": {
-            "exec": [
-              "function base64url(input) {",
-              "  return CryptoJS.enc.Base64.stringify(input).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
-              "}",
-              "const header = { alg: 'HS256', typ: 'JWT' };",
-              "const payload = { user_id: '00000000-0000-0000-0000-000000000001', role: 'admin', exp: Math.floor(Date.now() / 1000) + 86400 };",
-              "const unsigned = base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(header))) + '.' + base64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
-              "const signature = base64url(CryptoJS.HmacSHA256(unsigned, pm.collectionVariables.get('jwtSecret')));",
-              "pm.collectionVariables.set('adminToken', unsigned + '.' + signature);",
-              "pm.collectionVariables.set('userEmail', 'lab2-user-' + Date.now() + '@example.com');"
-            ]
-          }
-        },
-        {
-          "listen": "test",
-          "script": {
-            "exec": [
-              "pm.test('Admin token prepared', () => pm.expect(pm.collectionVariables.get('adminToken')).to.be.a('string').and.not.empty);"
-            ]
-          }
-        }
+        { "listen": "prerequest", "script": { "exec": [
+          "pm.collectionVariables.set('bookingDate', new Date(Date.now() + 86400000).toISOString().slice(0, 10));",
+          "pm.collectionVariables.set('userEmail', 'lab2-user-' + Date.now() + '@example.test');"
+        ] } },
+        { "listen": "test", "script": { "exec": [
+          "pm.test('Status 200', () => pm.response.to.have.status(200));",
+          "pm.collectionVariables.set('adminToken', pm.response.json().token);"
+        ] } }
       ],
-      "request": { "method": "GET", "url": "{{baseUrl}}/restaurants?limit=1" }
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/login",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{adminEmail}}\",\n  \"password\": \"{{adminPassword}}\"\n}" }
+      }
     },
     {
       "name": "01. Register user",
@@ -175,7 +166,7 @@
           "pm.test('Availability tables exist', () => pm.expect(json.tables).to.be.an('array'));"
         ] } }
       ],
-      "request": { "method": "GET", "url": "{{baseUrl}}/restaurants/{{restaurantId}}/tables/availability?date=2026-06-01&time_from=18:00&time_to=20:00&guests=2" }
+      "request": { "method": "GET", "url": "{{baseUrl}}/restaurants/{{restaurantId}}/tables/availability?date={{bookingDate}}&time_from=18:00&time_to=20:00&guests=2" }
     },
     {
       "name": "10. Create booking",
@@ -194,7 +185,7 @@
           { "key": "Authorization", "value": "Bearer {{userToken}}" },
           { "key": "Content-Type", "value": "application/json" }
         ],
-        "body": { "mode": "raw", "raw": "{\n  \"table_id\": \"{{tableId}}\",\n  \"booked_date\": \"2026-06-01\",\n  \"time_from\": \"18:00\",\n  \"time_to\": \"20:00\",\n  \"guests_count\": 2\n}" }
+        "body": { "mode": "raw", "raw": "{\n  \"table_id\": \"{{tableId}}\",\n  \"booked_date\": \"{{bookingDate}}\",\n  \"time_from\": \"18:00\",\n  \"time_to\": \"20:00\",\n  \"guests_count\": 2\n}" }
       }
     },
     {
