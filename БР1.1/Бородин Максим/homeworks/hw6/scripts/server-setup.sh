@@ -1,27 +1,20 @@
 #!/usr/bin/env bash
-# Подготовка VPS для autodeploy (запускать на сервере один раз).
 set -euo pipefail
 
-REPO_URL="${1:-https://github.com/YOUR_USER/ITMO-ACS-Backend-2026-A.git}"
-DEPLOY_PATH="${2:-/opt/restaurant-booking}"
+repo=${1:-https://github.com/100bench/ITMO-ACS-Backend-2026-A.git}
+root=${2:-/opt/restaurant-booking}
 
 sudo apt-get update
-sudo apt-get install -y git docker.io docker-compose-plugin
-
-sudo systemctl enable docker
-sudo systemctl start docker
-sudo usermod -aG docker "$USER" || true
-
-sudo mkdir -p "$DEPLOY_PATH"
-sudo chown "$USER:$USER" "$DEPLOY_PATH"
-
-if [ ! -d "$DEPLOY_PATH/.git" ]; then
-  git clone "$REPO_URL" "$DEPLOY_PATH"
+sudo apt-get install -y git curl ca-certificates openssl nginx docker.io docker-compose-v2
+sudo systemctl enable --now docker nginx
+sudo usermod -aG docker "$(id -un)"
+sudo install -d -o "$(id -un)" -g "$(id -gn)" -m 0750 "$root"
+if [[ ! -d "$root/repo/.git" ]]; then
+    git clone --branch main --single-branch "$repo" "$root/repo"
+fi
+if [[ ! -e "$root/.env" ]]; then
+    umask 077
+    printf 'DB_PASSWORD=%s\nJWT_SECRET=%s\nGRAFANA_PASSWORD=%s\n' "$(openssl rand -hex 24)" "$(openssl rand -hex 32)" "$(openssl rand -hex 16)" > "$root/.env"
 fi
 
-echo "Готово. Добавьте в GitHub Secrets:"
-echo "  DEPLOY_HOST — IP сервера"
-echo "  DEPLOY_USER — SSH-пользователь"
-echo "  DEPLOY_KEY  — приватный SSH-ключ"
-echo "  DEPLOY_PATH — $DEPLOY_PATH (опционально)"
-echo "  DEPLOY_PORT — 22 (опционально)"
+echo "После нового входа по SSH запустите scripts/deploy.sh из папки ДЗ6."

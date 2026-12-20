@@ -1,73 +1,38 @@
-# ДЗ6 — GitHub Actions: CI и autodeploy
+# ДЗ6 — GitHub Actions и автодеплой на ВМ
 **Бородин Максим, БР1.1**
 
-## Файлы
+Доработал [CI](../../../../.github/workflows/ci.yml) для [ЛР2](../../labs/lab2). Деплой идёт на сервер из [ЛР4](../../labs/lab4).
 
-| Файл | Назначение |
-|------|------------|
-| [.github/workflows/ci.yml](../../../../.github/workflows/ci.yml) | CI + деплой на `main` |
-| [scripts/server-setup.sh](scripts/server-setup.sh) | Первичная настройка VPS |
+## Что проверяю
 
-## Триггеры workflow
+1. На push и pull request по моей папке или workflow собираю ЛР1 и все пять сервисов ЛР2. Запускаю `go test`, `go build` и `go vet`, в том числе для общего модуля.
+2. Собираю Docker-образы, запускаю PostgreSQL, Redpanda и сервисы. [Скрипт проверки](scripts/check.sh) создаёт администратора в тестовой базе и запускает [старую коллекцию](../../labs/lab2/postman_collection.json) и коллекцию из [ДЗ9](../hw9).
+3. Проверяю конфигурацию Ansible, Docker Compose и сборку манифестов Kubernetes. Ручной запуск и PR заканчиваются проверками.
+4. Для push в `100bench:main` [changes.sh](scripts/changes.sh) смотрит изменения за весь push. При изменении одного отчёта деплой пропускается.
 
-| Событие | Что запускается |
-|---------|-----------------|
-| `push` / `pull_request` | Сборка lab1, lab2 (все сервисы + notification-service), Docker build |
-| `push` в ветку `main` | После успешного CI — job **deploy** (SSH на сервер) |
-| `workflow_dispatch` | Ручной запуск CI + deploy из вкладки Actions |
+## Подготовка
 
-Пути фильтрации: `labs/lab1`, `labs/lab2`, `homeworks`, `.github/workflows`.
-
-## Jobs CI
-
-### Lab 1 (монолит)
-- `lab1-build` — `go build`, `go vet`
-- `lab1-docker` — сборка Docker-образа
-
-### Lab 2 (микросервисы)
-- `lab2-auth`, `lab2-restaurant`, `lab2-booking`, `lab2-gateway`, `lab2-notification` — build + vet
-- `lab2-docker` — сборка образов всех 5 сервисов (включая notification-service)
-
-## Job deploy (autodeploy)
-
-Условие: `github.ref == refs/heads/main` и успешный `lab2-docker`.
-
-Шаги:
-1. SSH на сервер (`appleboy/ssh-action`)
-2. `git fetch` + `git reset --hard origin/main` в каталоге репозитория
-3. `docker compose up --build -d` в `labs/lab2`
-
-## GitHub Secrets
-
-| Secret | Описание |
-|--------|----------|
-| `DEPLOY_HOST` | IP или hostname VPS |
-| `DEPLOY_USER` | Пользователь SSH (например `ubuntu`) |
-| `DEPLOY_KEY` | Приватный ключ SSH (PEM) |
-| `DEPLOY_PATH` | Путь к клону репозитория (по умолчанию `/opt/restaurant-booking`) |
-| `DEPLOY_PORT` | Порт SSH (опционально, default 22) |
-
-Без secrets job `deploy` завершится ошибкой — CI при этом останется зелёным для PR.
-
-## Подготовка сервера
+На чистой ВМ можно использовать [ЛР5](../../labs/lab5). Для ручной настройки один раз выполняю [server-setup.sh](scripts/server-setup.sh) под пользователем `ubuntu`, подключаю Nginx из ЛР4 и заново захожу по SSH.
 
 ```bash
-# На VPS (один раз):
-bash scripts/server-setup.sh https://github.com/<user>/ITMO-ACS-Backend-2026-A.git /opt/restaurant-booking
+cd '/opt/restaurant-booking/repo/БР1.1/Бородин Максим/homeworks/hw6'
+bash scripts/deploy.sh
+cat /opt/restaurant-booking/current.sha
+curl -f http://127.0.0.1/restaurants
 ```
 
-На сервере должен быть установлен Docker и клон репозитория с веткой `main`.
+В GitHub создаю окружение `vm` с доступом только для ветки `main`. В Secrets добавляю `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_KEY` и `DEPLOY_KNOWN_HOSTS` с проверенным ключом сервера. При необходимости задаю `DEPLOY_PORT` и `DEPLOY_PATH`. По умолчанию используются порт 22 и `/opt/restaurant-booking`.
 
-## Проверка деплоя
+Для SSH в группе безопасности разрешаю адрес runner. Для выделенного Linux runner с постоянным IP его метка задаётся в переменной репозитория `DEPLOY_RUNNER`. По умолчанию используется `ubuntu-latest`, у него адрес может меняться. На время проверки задаю переменную репозитория `DEPLOY_TARGET=vm`. Без неё автодеплой выключен.
 
-1. Push в `main` с изменениями в `labs/lab2/`
-2. GitHub → Actions → workflow **CI** → job **Deploy lab2 to server**
-3. На сервере: `curl http://localhost:8080/restaurants` (через gateway)
+## Обновление и откат
 
-## Схема pipeline
+[deploy.sh](scripts/deploy.sh) получает коммит из `origin/main`, распаковывает код по SHA в `releases` и запускает Compose. Файл `.env` лежит отдельно. Для подключения мониторинга [ЛР6](../../labs/lab6) добавляю `GRAFANA_PASSWORD` в `.env` и создаю пустой файл `/opt/restaurant-booking/monitoring`.
 
-```
-push/PR → lab1-build → lab1-docker
-       → lab2-*-build (5 сервисов) → lab2-docker
-push main → deploy (SSH → git pull → docker compose up -d)
-```
+После запуска проверяю `/health` и `/restaurants`. При ошибке скрипт повторно запускает предыдущую версию, если она была. Для ручного отката передаю полный SHA старого коммита аргументом `bash scripts/deploy.sh "$OLD_SHA"`. Данные и миграции автоматически не откатываю.
+
+После push сверяю `current.sha` с коммитом из [Actions](https://github.com/100bench/ITMO-ACS-Backend-2026-A/actions/workflows/ci.yml). После проверки убираю `DEPLOY_TARGET`. Для остановки использую команду из ЛР4.
+
+## Результат
+
+Локально собраны семь образов, прошли проверки Go и 60 проверок Newman в двух коллекциях. На тестовом репозитории с заглушками Docker и HTTP проверил выбор изменений, обновление по SHA и откат при сбое сборки. Проверку по SSH на ВМ ещё нужно выполнить.
