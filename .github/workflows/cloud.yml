@@ -1,0 +1,49 @@
+name: Deploy to Kubernetes
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == '100bench/ITMO-ACS-Backend-2026-A' && vars.DEPLOY_TARGET == 'k8s'
+    environment: k8s
+    runs-on: ${{ vars.DEPLOY_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 35
+    concurrency: booking-deploy
+    defaults:
+      run:
+        working-directory: "БР1.1/Бородин Максим"
+    env:
+      REGISTRY: ${{ vars.REGISTRY }}
+      TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Render manifests
+        run: bash labs/lab7/deploy.sh --render > /dev/null
+      - name: Push images
+        env:
+          YC_REGISTRY_KEY: ${{ secrets.YC_REGISTRY_KEY }}
+        run: |
+          echo "$YC_REGISTRY_KEY" | docker login registry.yandexcloud.net -u api_key --password-stdin
+          bash homeworks/hw8/scripts/publish.sh
+      - name: Migrate, deploy and verify
+        env:
+          PUBLIC_URL: ${{ vars.PUBLIC_URL }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: bash homeworks/hw8/scripts/release.sh
+      - name: External check
+        env:
+          PUBLIC_URL: ${{ vars.PUBLIC_URL }}
+        run: curl --max-time 15 -fsS "${PUBLIC_URL%/}/restaurants" -o /dev/null
+      - name: Logout
+        if: always()
+        run: docker logout registry.yandexcloud.net
