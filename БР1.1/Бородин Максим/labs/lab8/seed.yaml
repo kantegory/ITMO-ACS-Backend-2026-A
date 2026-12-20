@@ -1,0 +1,49 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  namespace: booking
+  generateName: seed-restaurant-
+spec:
+  ttlSecondsAfterFinished: 1800
+  backoffLimit: 1
+  activeDeadlineSeconds: 120
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      containers:
+        - name: seed
+          image: postgres:16-alpine
+          envFrom:
+            - configMapRef: {name: booking-cloud}
+            - secretRef: {name: db-restaurant}
+          env:
+            - {name: PGUSER, value: "$(DB_USER)"}
+            - {name: PGPASSWORD, value: "$(DB_PASSWORD)"}
+            - {name: PGDATABASE, value: "$(DB_NAME)"}
+            - {name: PGHOST, value: "$(DB_HOST)"}
+            - {name: PGPORT, value: "6432"}
+            - {name: PGSSLMODE, value: verify-full}
+            - {name: PGSSLROOTCERT, value: /etc/yc/RootCA.pem}
+          command: [psql, -X, -v, ON_ERROR_STOP=1, -c]
+          args:
+            - |
+              INSERT INTO restaurants (id, name, cuisine_type, location)
+              VALUES ('70000000-0000-4000-8000-000000000008', 'Кафе для k6', 'Итальянская', 'Санкт-Петербург')
+              ON CONFLICT (id) DO NOTHING;
+              INSERT INTO tables (restaurant_id, table_number, capacity)
+              VALUES ('70000000-0000-4000-8000-000000000008', 1, 4)
+              ON CONFLICT (restaurant_id, table_number) DO NOTHING;
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 30m, memory: 32Mi}
+            limits: {cpu: 150m, memory: 96Mi}
+          volumeMounts:
+            - {name: ca, mountPath: /etc/yc, readOnly: true}
+      volumes:
+        - name: ca
+          configMap: {name: yc-ca}
