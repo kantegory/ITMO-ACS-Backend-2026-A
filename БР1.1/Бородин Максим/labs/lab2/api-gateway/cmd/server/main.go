@@ -7,12 +7,14 @@ import (
 	"os"
 
 	"github.com/borodin-maksim/restaurant-booking/api-gateway/internal/app"
+	"github.com/borodin-maksim/restaurant-booking/shared/observability"
 )
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	}))
+	defer observability.InitSentry(log, "api-gateway")()
 
 	cfg := app.Config{
 		Log:                  log,

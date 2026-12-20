@@ -3,6 +3,10 @@ package database
 import (
 	"database/sql"
 	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"strconv"
 	"time"
 
 	_ "github.com/lib/pq"
@@ -19,10 +23,13 @@ type PostgresDB struct {
 }
 
 func NewPostgresDB(host string, port int, user, password, dbName, sslMode string) (*PostgresDB, error) {
-	dsn := fmt.Sprintf(
-		"host=%s port=%d user=%s password=%s dbname=%s sslmode=%s",
-		host, port, user, password, dbName, sslMode,
-	)
+	u := url.URL{Scheme: "postgres", Host: net.JoinHostPort(host, strconv.Itoa(port)), User: url.UserPassword(user, password), Path: "/" + dbName}
+	query := url.Values{"sslmode": {sslMode}}
+	if ca := os.Getenv("DB_SSLROOTCERT"); ca != "" {
+		query.Set("sslrootcert", ca)
+	}
+	u.RawQuery = query.Encode()
+	dsn := u.String()
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {

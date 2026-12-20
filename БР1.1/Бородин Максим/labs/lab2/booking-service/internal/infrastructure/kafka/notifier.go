@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/segmentio/kafka-go"
+
+	"github.com/borodin-maksim/restaurant-booking/shared/kafkaconfig"
 )
 
 // Notifier publishes booking domain events to Kafka. Noop when KAFKA_BROKERS is unset.
@@ -27,7 +29,7 @@ type BookingEvent struct {
 
 type noopNotifier struct{}
 
-func (noopNotifier) NotifyBookingCreated(context.Context, BookingEvent) error  { return nil }
+func (noopNotifier) NotifyBookingCreated(context.Context, BookingEvent) error   { return nil }
 func (noopNotifier) NotifyBookingCancelled(context.Context, BookingEvent) error { return nil }
 func (noopNotifier) Close() error                                               { return nil }
 
@@ -36,11 +38,11 @@ type writerNotifier struct {
 	log    *slog.Logger
 }
 
-func NewNotifierFromEnv(log *slog.Logger) Notifier {
+func NewNotifierFromEnv(log *slog.Logger) (Notifier, error) {
 	brokers := os.Getenv("KAFKA_BROKERS")
 	if brokers == "" {
 		log.Info("KAFKA_BROKERS not set, kafka events disabled")
-		return noopNotifier{}
+		return noopNotifier{}, nil
 	}
 
 	topic := os.Getenv("KAFKA_TOPIC")
@@ -48,16 +50,23 @@ func NewNotifierFromEnv(log *slog.Logger) Notifier {
 		topic = "bookings"
 	}
 
+	cfg, err := kafkaconfig.FromEnv(brokers)
+	if err != nil {
+		return nil, err
+	}
 	w := &kafka.Writer{
-		Addr:         kafka.TCP(brokers),
-		Topic:        topic,
-		Balancer:     &kafka.LeastBytes{},
-		RequiredAcks: kafka.RequireOne,
-		Async:        false,
+		Transport:              &kafka.Transport{TLS: cfg.Dialer.TLS, SASL: cfg.Dialer.SASLMechanism},
+		AllowAutoTopicCreation: cfg.Dialer.TLS == nil,
+		Addr:                   kafka.TCP(cfg.Brokers...),
+		Topic:                  topic,
+		Balancer:               &kafka.LeastBytes{},
+		RequiredAcks:           kafka.RequireOne,
+		BatchSize:              1,
+		Async:                  false,
 	}
 
 	log.Info("kafka notifier ready", "brokers", brokers, "topic", topic)
-	return &writerNotifier{writer: w, log: log}
+	return &writerNotifier{writer: w, log: log}, nil
 }
 
 func (n *writerNotifier) NotifyBookingCreated(ctx context.Context, p BookingEvent) error {

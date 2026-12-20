@@ -27,6 +27,7 @@ import (
 	internaltablesuc "github.com/borodin-maksim/restaurant-booking/restaurant-service/internal/usecase/internal_tables"
 	listrestaurantsuc "github.com/borodin-maksim/restaurant-booking/restaurant-service/internal/usecase/list_restaurants"
 	listreviewsuc "github.com/borodin-maksim/restaurant-booking/restaurant-service/internal/usecase/list_reviews"
+	"github.com/borodin-maksim/restaurant-booking/shared/observability"
 )
 
 type Deps struct {
@@ -58,6 +59,7 @@ func NewRouter(d Deps) http.Handler {
 
 	r := chi.NewRouter()
 	r.Use(middleware.Recovery(d.Log))
+	r.Use(observability.HTTP)
 	r.Use(middleware.Logger(d.Log))
 	r.Use(chimw.RequestID)
 	r.Use(middleware.Identity)
@@ -77,5 +79,5 @@ func NewRouter(d Deps) http.Handler {
 		r.Get("/restaurants/{id}/tables", internalTablesHandler.HandleListTables)
 	})
 
-	return r
+	return observability.Handler(r, d.DB.PingContext)
 }

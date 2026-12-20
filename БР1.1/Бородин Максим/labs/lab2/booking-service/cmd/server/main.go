@@ -10,12 +10,14 @@ import (
 	"github.com/borodin-maksim/restaurant-booking/booking-service/internal/app"
 	"github.com/borodin-maksim/restaurant-booking/booking-service/internal/infrastructure/database"
 	"github.com/borodin-maksim/restaurant-booking/booking-service/internal/infrastructure/kafka"
+	"github.com/borodin-maksim/restaurant-booking/shared/observability"
 )
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	}))
+	defer observability.InitSentry(log, "booking-service")()
 
 	port, err := strconv.Atoi(env("DB_PORT", "5432"))
 	if err != nil {
@@ -39,7 +41,11 @@ func main() {
 
 	log.Info("connected to database")
 
-	notifier := kafka.NewNotifierFromEnv(log)
+	notifier, err := kafka.NewNotifierFromEnv(log)
+	if err != nil {
+		log.Error("configure kafka", "error", err)
+		os.Exit(1)
+	}
 	defer func() { _ = notifier.Close() }()
 
 	router := app.NewRouter(app.Deps{

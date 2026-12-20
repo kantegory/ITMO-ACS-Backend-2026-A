@@ -9,6 +9,7 @@ import (
 
 	"github.com/borodin-maksim/restaurant-booking/api-gateway/internal/middleware"
 	"github.com/borodin-maksim/restaurant-booking/api-gateway/internal/proxy"
+	"github.com/borodin-maksim/restaurant-booking/shared/observability"
 )
 
 type Config struct {
@@ -26,8 +27,11 @@ func NewRouter(cfg Config) http.Handler {
 
 	r := chi.NewRouter()
 	r.Use(middleware.Recovery(cfg.Log))
+	r.Use(observability.HTTP)
 	r.Use(middleware.Logger(cfg.Log))
 	r.Use(chimw.RequestID)
+
+	docs(r)
 
 	// Public auth routes
 	r.Post("/register", authProxy.ServeHTTP)
@@ -67,5 +71,9 @@ func NewRouter(cfg Config) http.Handler {
 		})
 	})
 
-	return r
+	return observability.Handler(r,
+		observability.Upstream(cfg.AuthServiceURL),
+		observability.Upstream(cfg.RestaurantServiceURL),
+		observability.Upstream(cfg.BookingServiceURL),
+	)
 }

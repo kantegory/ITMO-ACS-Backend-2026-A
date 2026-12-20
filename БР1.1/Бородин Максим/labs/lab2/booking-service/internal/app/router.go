@@ -22,6 +22,8 @@ import (
 	listbookingsuc "github.com/borodin-maksim/restaurant-booking/booking-service/internal/usecase/list_bookings"
 	mybookingsuc "github.com/borodin-maksim/restaurant-booking/booking-service/internal/usecase/my_bookings"
 	tableavailabilityuc "github.com/borodin-maksim/restaurant-booking/booking-service/internal/usecase/table_availability"
+	"github.com/borodin-maksim/restaurant-booking/shared/kafkaconfig"
+	"github.com/borodin-maksim/restaurant-booking/shared/observability"
 )
 
 type Deps struct {
@@ -49,6 +51,7 @@ func NewRouter(d Deps) http.Handler {
 
 	r := chi.NewRouter()
 	r.Use(middleware.Recovery(d.Log))
+	r.Use(observability.HTTP)
 	r.Use(middleware.Logger(d.Log))
 	r.Use(chimw.RequestID)
 	r.Use(middleware.Identity)
@@ -61,5 +64,5 @@ func NewRouter(d Deps) http.Handler {
 
 	r.Get("/admin/bookings", listBookingsHandler.Handle)
 
-	return r
+	return observability.Handler(r, d.DB.PingContext, observability.Upstream(d.RestaurantServiceURL), kafkaconfig.Ping)
 }

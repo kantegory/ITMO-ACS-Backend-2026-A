@@ -9,12 +9,14 @@ import (
 
 	"github.com/borodin-maksim/restaurant-booking/restaurant-service/internal/app"
 	"github.com/borodin-maksim/restaurant-booking/restaurant-service/internal/infrastructure/database"
+	"github.com/borodin-maksim/restaurant-booking/shared/observability"
 )
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	}))
+	defer observability.InitSentry(log, "restaurant-service")()
 
 	port, err := strconv.Atoi(env("DB_PORT", "5432"))
 	if err != nil {
