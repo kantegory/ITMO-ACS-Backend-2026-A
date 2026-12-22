@@ -1,0 +1,114 @@
+name: CI/CD Lab 7 Kubernetes
+
+on:
+  push:
+    branches: [lab7]
+    paths:
+      - 'БР1.2/Шестак_Богдан/labs/lab7/**'
+      - 'БР1.2/Шестак_Богдан/homeworks/HW8/**'
+      - '.github/workflows/deploy-lab7.yml'
+  pull_request:
+    branches: [lab7]
+    paths:
+      - 'БР1.2/Шестак_Богдан/labs/lab7/**'
+      - 'БР1.2/Шестак_Богдан/homeworks/HW8/**'
+      - '.github/workflows/deploy-lab7.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lab7-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  APP_PATH: БР1.2/Шестак_Богдан/labs/lab7
+  HW_PATH: БР1.2/Шестак_Богдан/homeworks/HW8
+
+jobs:
+  ci:
+    name: Test and build images
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install validation dependencies
+        run: python -m pip install PyYAML==6.0.2
+      - name: Validate sources and prepare manifests
+        run: |
+          bash -n "$HW_PATH/deploy.sh"
+          python "$HW_PATH/prepare.py" "$APP_PATH" release "$GITHUB_SHA"
+      - name: Test API Gateway
+        run: |
+          python -m pip install -r "$APP_PATH/api-gateway/requirements.txt"
+          cd "$APP_PATH/api-gateway"
+          python -m unittest discover -v
+      - name: Build and check all service images
+        shell: bash
+        run: |
+          set -euo pipefail
+          images=()
+          for service in auth-service vacancy-service resume-service application-service api-gateway; do
+            image="job-search/$service:$GITHUB_SHA"
+            docker build -t "$image" "$APP_PATH/$service"
+            docker run --rm "$image" python -m compileall -q /app
+            docker run --rm "$image" python -m pip check
+            images+=("$image")
+          done
+          docker save "${images[@]}" | gzip > release/images.tar.gz
+          cp "$HW_PATH/deploy.sh" release/deploy.sh
+          tar -czf release.tgz -C release .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lab7-${{ github.sha }}
+          path: release.tgz
+          retention-days: 3
+          if-no-files-found: error
+
+  deploy:
+    name: Deploy to existing k3d cluster
+    needs: ci
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/lab7'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: lab7
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: lab7-${{ github.sha }}
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$SSH_KEY"
+          test -n "$KNOWN_HOSTS"
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+      - name: Upload and deploy verified release
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$DEPLOY_HOST"
+          test -n "$DEPLOY_USER"
+          remote=".cache/job-search-cicd/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          target="$DEPLOY_USER@$DEPLOY_HOST"
+          ssh_opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30)
+          ssh "${ssh_opts[@]}" -p "$DEPLOY_PORT" "$target" "mkdir -p '$remote'"
+          scp "${ssh_opts[@]}" -P "$DEPLOY_PORT" release.tgz "$target:$remote/release.tgz"
+          ssh "${ssh_opts[@]}" -p "$DEPLOY_PORT" "$target" \
+            "set -eu; cd '$remote'; tar -xzf release.tgz; bash deploy.sh '$GITHUB_SHA'; rm -f images.tar.gz release.tgz"
+      - name: Remove local SSH key
+        if: always()
+        run: rm -f ~/.ssh/id_ed25519
