@@ -45,11 +45,13 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
                 for name in ("auth", "vacancy", "resume", "application"):
                     operation = schema["paths"][f"/{name}/example"]["get"]
                     ids.append(operation["operationId"])
-                    self.assertEqual(operation["security"], [{"HTTPBearer": []}])
+                    self.assertEqual(operation["security"], [{"BearerAuth": []}])
                     ref = operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
                     self.assertEqual(ref, f"#/components/schemas/{name}_User")
                     self.assertIn(f"{name}_User", schema["components"]["schemas"])
                 self.assertEqual(len(set(ids)), 4)
+                self.assertEqual(set(schema["components"]["securitySchemes"]), {"BearerAuth"})
+                self.assertEqual(schema["components"]["securitySchemes"]["BearerAuth"]["scheme"], "bearer")
                 self.assertEqual((await client.get("/docs")).status_code, 200)
                 self.assertEqual((await client.get("/health")).status_code, 200)
                 response = await client.post("/vacancies/3/apply?tag=a&tag=b", json={"resume_id": 2}, headers={"Authorization": "Bearer test"})
