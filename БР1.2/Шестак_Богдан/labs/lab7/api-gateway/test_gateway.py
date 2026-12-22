@@ -45,7 +45,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
                 for name in ("auth", "vacancy", "resume", "application"):
                     operation = schema["paths"][f"/{name}/example"]["get"]
                     ids.append(operation["operationId"])
-                    self.assertEqual(operation["security"], [{f"{name}_HTTPBearer": []}])
+                    self.assertEqual(operation["security"], [{"HTTPBearer": []}])
                     ref = operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
                     self.assertEqual(ref, f"#/components/schemas/{name}_User")
                     self.assertIn(f"{name}_User", schema["components"]["schemas"])
