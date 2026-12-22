@@ -1,0 +1,72 @@
+name: Deploy Backend to VK Cloud
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to VK Cloud
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Prepare deployment archive
+        run: |
+          git archive --format=tar.gz \
+            -o "$RUNNER_TEMP/backend.tar.gz" \
+            "$GITHUB_SHA" \
+            compose.server.yaml \
+            docker \
+            user_service \
+            reference_service \
+            vacancy_service \
+            response_service
+
+      - name: Deploy application via SSH
+        shell: bash
+        env:
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+
+          SSH_DIR=$(mktemp -d)
+          trap 'rm -rf "$SSH_DIR"' EXIT
+
+          umask 077
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$SSH_DIR/deploy_key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$SSH_DIR/known_hosts"
+
+          echo "Starting deployment..."
+
+          ssh -T \
+            -i "$SSH_DIR/deploy_key" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$SSH_DIR/known_hosts" \
+            -o ConnectTimeout=20 \
+            "$SERVER_USER@$SERVER_HOST" \
+            "deploy $GITHUB_SHA" \
+            < "$RUNNER_TEMP/backend.tar.gz" \
+            | tee "$RUNNER_TEMP/deploy.log"
+
+          grep -Fxq "DEPLOYED $GITHUB_SHA" "$RUNNER_TEMP/deploy.log"
+
+          echo "Deployment completed successfully!"

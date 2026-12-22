@@ -1,0 +1,109 @@
+name: job-search-lr4
+
+x-api-env: &api-env
+  APP_HOST: 0.0.0.0
+  APP_API_PREFIX: /api/v1
+  DB_HOST: db
+  DB_PORT: 5432
+  DB_USER: maindb
+  DB_PASSWORD: ${DB_PASSWORD:?required}
+  INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?required}
+
+x-broker-env: &broker-env
+  RABBITMQ_URL: amqp://app:${RABBITMQ_PASSWORD:?required}@rabbitmq:5672
+  USER_SERVICE_URL: http://user-service:8001/api/v1
+  JWT_SECRET_KEY: ${JWT_SECRET_KEY:?required}
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: maindb
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?required}
+      POSTGRES_DB: maindb
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "maindb", "-d", "maindb"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:4
+    hostname: rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: app
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?required}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+
+  user-service:
+    build:
+      context: ./user_service
+      dockerfile: ../docker/Dockerfile.production
+    restart: unless-stopped
+    ports: ["127.0.0.1:8101:8001"]
+    environment:
+      <<: *api-env
+      APP_PORT: 8001
+      DB_NAME: user_db
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?required}
+      REFERENCE_SERVICE_URL: http://reference-service:8002/api/v1
+    depends_on:
+      db: {condition: service_healthy}
+
+  reference-service:
+    build:
+      context: ./reference_service
+      dockerfile: ../docker/Dockerfile.production
+    restart: unless-stopped
+    ports: ["127.0.0.1:8102:8002"]
+    environment:
+      <<: *api-env
+      APP_PORT: 8002
+      DB_NAME: reference_db
+    depends_on:
+      db: {condition: service_healthy}
+
+  vacancy-service:
+    build:
+      context: ./vacancy_service
+      dockerfile: ../docker/Dockerfile.production
+    restart: unless-stopped
+    ports: ["127.0.0.1:8103:8003"]
+    environment:
+      <<: [*api-env, *broker-env]
+      APP_PORT: 8003
+      DB_NAME: vacancy_db
+      REFERENCE_SERVICE_URL: http://reference-service:8002/api/v1
+    depends_on:
+      db: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+
+  response-service:
+    build:
+      context: ./response_service
+      dockerfile: ../docker/Dockerfile.production
+    restart: unless-stopped
+    ports: ["127.0.0.1:8104:8004"]
+    environment:
+      <<: [*api-env, *broker-env]
+      APP_PORT: 8004
+      DB_NAME: response_db
+      VACANCY_SERVICE_URL: http://vacancy-service:8003/api/v1
+    depends_on:
+      db: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+
+volumes:
+  postgres-data:
+  rabbitmq-data:
