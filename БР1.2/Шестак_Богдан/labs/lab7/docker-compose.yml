@@ -1,0 +1,162 @@
+name: job-search-lab7
+
+x-service: &service
+  restart: unless-stopped
+  networks:
+    - job_network
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+x-healthcheck: &healthcheck
+  interval: 10s
+  timeout: 5s
+  retries: 10
+  start_period: 20s
+
+services:
+  postgres:
+    <<: *service
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: jobapp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: auth_db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD-SHELL", "pg_isready -U jobapp -d auth_db"]
+
+  rabbitmq:
+    <<: *service
+    image: rabbitmq:4.2-alpine
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: jobapp
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      start_period: 60s
+
+  auth-service:
+    <<: *service
+    build: ./auth-service
+    environment:
+      DATABASE_URL: postgresql://jobapp:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/auth_db
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health', timeout=3)"]
+
+  vacancy-service:
+    <<: *service
+    build: ./vacancy-service
+    environment:
+      DATABASE_URL: postgresql://jobapp:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/vacancy_db
+      AUTH_SERVICE_URL: http://auth-service:8001
+      RABBITMQ_URL: amqp://jobapp:${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}@rabbitmq:5672/
+    depends_on:
+      postgres:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health', timeout=3)"]
+
+  resume-service:
+    <<: *service
+    build: ./resume-service
+    environment:
+      DATABASE_URL: postgresql://jobapp:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/resume_db
+      AUTH_SERVICE_URL: http://auth-service:8001
+      RABBITMQ_URL: amqp://jobapp:${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}@rabbitmq:5672/
+    depends_on:
+      postgres:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8003/health', timeout=3)"]
+
+  application-service:
+    <<: *service
+    build: ./application-service
+    environment:
+      DATABASE_URL: postgresql://jobapp:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/application_db
+      AUTH_SERVICE_URL: http://auth-service:8001
+      VACANCY_SERVICE_URL: http://vacancy-service:8002
+      RESUME_SERVICE_URL: http://resume-service:8003
+      RABBITMQ_URL: amqp://jobapp:${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD in .env}@rabbitmq:5672/
+    depends_on:
+      postgres:
+        condition: service_healthy
+      auth-service:
+        condition: service_healthy
+      vacancy-service:
+        condition: service_healthy
+      resume-service:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8004/health', timeout=3)"]
+
+  api-gateway:
+    <<: *service
+    build: ./api-gateway
+    environment:
+      AUTH_SERVICE_URL: http://auth-service:8001
+      VACANCY_SERVICE_URL: http://vacancy-service:8002
+      RESUME_SERVICE_URL: http://resume-service:8003
+      APP_SERVICE_URL: http://application-service:8004
+    depends_on:
+      auth-service:
+        condition: service_healthy
+      vacancy-service:
+        condition: service_healthy
+      resume-service:
+        condition: service_healthy
+      application-service:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+
+  gateway:
+    <<: *service
+    image: nginx:1.28-alpine
+    ports:
+      - "8021:80"
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/health"]
+
+volumes:
+  postgres_data:
+  rabbitmq_data:
+
+networks:
+  job_network:
+    driver: bridge
