@@ -1,30 +1,78 @@
-import { options as homework } from '../../homeworks/hw10/load.js';
+import http from 'k6/http';
+import { scenario } from 'k6/execution';
 
-export { booking, catalog } from '../../homeworks/hw10/load.js';
+const workload = __ENV.WORKLOAD || 'catalog';
+const profile = __ENV.PROFILE || 'smoke';
+const baseUrl = __ENV.BASE_URL || 'http://127.0.0.1:13006';
+const booking = workload === 'booking';
+
+if (workload !== 'catalog' && !booking) {
+  throw new Error('WORKLOAD: catalog или booking');
+}
+if (booking && (!/^http:\/\/127\.0\.0\.1:\d+$/.test(baseUrl) || !__ENV.TEST_EMAIL || !__ENV.TEST_PASSWORD)) {
+  throw new Error('Для бронирования укажите локальный тестовый Gateway, TEST_EMAIL и TEST_PASSWORD');
+}
+
+const load = {
+  executor: 'constant-arrival-rate',
+  timeUnit: booking ? '1m' : '1s',
+  preAllocatedVUs: booking ? 3 : 12,
+};
+const profiles = {
+  smoke: { executor: 'shared-iterations', vus: 1, iterations: booking ? 1 : 3 },
+  normal: { ...load, rate: booking ? 6 : 5, duration: '1m' },
+  elevated: { ...load, rate: 12, duration: '2m' },
+};
+if (!Object.hasOwn(profiles, profile)) {
+  throw new Error('PROFILE: smoke, normal или elevated');
+}
 
 export const options = {
-  ...homework,
-  // URLs in the booking scenario include a new reservation ID every cycle.
-  systemTags: ['scenario', 'method', 'name', 'status', 'expected_response', 'error_code'],
+  scenarios: { [workload]: profiles[profile] },
+  maxRedirects: 0,
+  // ID каждой брони уникален, поэтому в Prometheus отправляем имя запроса без URL.
+  systemTags: ['scenario', 'method', 'name', 'status', 'expected_response'],
+  summaryTrendStats: ['p(95)', 'p(99)'],
+  thresholds: {
+    http_req_failed: ['rate<0.01'],
+    dropped_iterations: ['count==0'],
+    ...(profile === 'smoke' ? {} : {
+      http_req_duration: booking ? ['p(95)<800', 'p(99)<1500'] : ['p(95)<500', 'p(99)<1000'],
+    }),
+  },
 };
 
-export function handleSummary(data) {
-  const name = __ENV.SUMMARY_PATH;
-  const { http_reqs, http_req_failed, http_req_duration, dropped_iterations } = data.metrics;
-  const summary = {
-    requests: http_reqs?.values.count ?? 0,
-    rps: http_reqs?.values.rate ?? 0,
-    p95_ms: http_req_duration?.values['p(95)'] ?? null,
-    p99_ms: http_req_duration?.values['p(99)'] ?? null,
-    error_rate: http_req_failed?.values.rate ?? null,
-    dropped_iterations: dropped_iterations?.values.count ?? 0,
-    duration_ms: data.state.testRunDurationMs,
-    thresholds: Object.fromEntries(
-      Object.entries(data.metrics)
-        .filter(([, metric]) => metric.thresholds)
-        .map(([metric, result]) => [metric, result.thresholds]),
-    ),
-  };
-  const output = JSON.stringify(summary, null, 2) + '\n';
-  return name ? { stdout: output, [name]: output } : { stdout: output };
+http.setResponseCallback(http.expectedStatuses(200));
+const created = http.expectedStatuses(201);
+const catalogPaths = ['/api/restaurants', '/api/restaurants/1', '/api/restaurants/1/tables'];
+const timeout = '3s';
+
+export default function () {
+  const iteration = scenario.iterationInTest;
+  if (!booking) {
+    http.get(baseUrl + catalogPaths[iteration % catalogPaths.length], { timeout });
+    return;
+  }
+
+  const headers = { 'Content-Type': 'application/json' };
+  const login = http.post(baseUrl + '/api/auth/login', JSON.stringify({
+    email: __ENV.TEST_EMAIL,
+    password: __ENV.TEST_PASSWORD,
+  }), { headers, timeout });
+  if (login.status !== 200) return;
+
+  headers.Authorization = 'Bearer ' + login.json('token');
+  const reservation = http.post(baseUrl + '/api/reservations', JSON.stringify({
+    restaurant_id: 1,
+    table_id: 1,
+    reservation_datetime: new Date(Date.now() + 86400000 + iteration).toISOString(),
+    guest_count: 1,
+  }), { headers, timeout, responseCallback: created });
+  if (reservation.status !== 201) return;
+
+  http.del(baseUrl + '/api/reservations/' + reservation.json('reservation.id'), null, {
+    headers,
+    timeout,
+    tags: { name: '/api/reservations/:id' },
+  });
 }
