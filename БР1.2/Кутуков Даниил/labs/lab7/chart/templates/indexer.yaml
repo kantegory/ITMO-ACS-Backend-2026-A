@@ -1,0 +1,49 @@
+{{- $indexer := .Values.components.indexer -}}
+{{- $tag := required "Specify images.tag with the published immutable tag" .Values.images.tag -}}
+
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: {{ .Release.Name }}-indexer
+
+spec:
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: indexer
+
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: indexer
+
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+
+      imagePullSecrets:
+        - name: {{ .Values.images.pullSecret }}
+
+      containers:
+        - name: indexer
+          image: "{{ .Values.images.registry }}/{{ $indexer.image }}:{{ $tag }}"
+
+          {{- with $indexer.command }}
+          command: {{ toJson . }}
+          {{- end }}
+
+          resources:
+            requests: {{ toJson $indexer.requests }}
+            limits: {{ toJson $indexer.limits }}
+
+          envFrom:
+            - secretRef:
+                name: {{ .Values.secrets.ml }}
+
+          env:
+            - name: ML_BACKEND_ORIGIN
+              value: "http://{{ .Release.Name }}-backend:8000"
