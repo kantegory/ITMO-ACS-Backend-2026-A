@@ -1,0 +1,332 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "spec": {
+        "selector": {
+          "matchLabels": {
+            "app": "api-gateway"
+          }
+        },
+        "replicas": 2,
+        "template": {
+          "spec": {
+            "topologySpreadConstraints": [
+              {
+                "labelSelector": {
+                  "matchLabels": {
+                    "app": "api-gateway"
+                  }
+                },
+                "whenUnsatisfiable": "ScheduleAnyway",
+                "topologyKey": "topology.kubernetes.io/zone",
+                "maxSkew": 1
+              }
+            ],
+            "containers": [
+              {
+                "image": "REGISTRY_PLACEHOLDER/api-gateway:LAB7_TAG",
+                "readinessProbe": {
+                  "httpGet": {
+                    "port": 8080,
+                    "path": "/health"
+                  },
+                  "periodSeconds": 5
+                },
+                "name": "api-gateway",
+                "ports": [
+                  {
+                    "containerPort": 8080
+                  }
+                ],
+                "env": [
+                  {
+                    "value": "production",
+                    "name": "NODE_ENV"
+                  },
+                  {
+                    "value": "8080",
+                    "name": "PORT"
+                  },
+                  {
+                    "value": "http://user-service:3002",
+                    "name": "USER_SERVICE_URL"
+                  },
+                  {
+                    "value": "http://auth-service:3001",
+                    "name": "AUTH_SERVICE_URL"
+                  }
+                ]
+              }
+            ]
+          },
+          "metadata": {
+            "labels": {
+              "app": "api-gateway"
+            }
+          }
+        }
+      },
+      "metadata": {
+        "name": "api-gateway"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "spec": {
+        "selector": {
+          "app": "api-gateway"
+        },
+        "ports": [
+          {
+            "targetPort": 8080,
+            "port": 8080
+          }
+        ]
+      },
+      "metadata": {
+        "name": "api-gateway"
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "spec": {
+        "selector": {
+          "matchLabels": {
+            "app": "auth-service"
+          }
+        },
+        "replicas": 1,
+        "template": {
+          "spec": {
+            "topologySpreadConstraints": [
+              {
+                "labelSelector": {
+                  "matchLabels": {
+                    "app": "auth-service"
+                  }
+                },
+                "whenUnsatisfiable": "ScheduleAnyway",
+                "topologyKey": "topology.kubernetes.io/zone",
+                "maxSkew": 1
+              }
+            ],
+            "containers": [
+              {
+                "image": "REGISTRY_PLACEHOLDER/auth-service:LAB7_TAG",
+                "ports": [
+                  {
+                    "containerPort": 3001
+                  }
+                ],
+                "env": [
+                  {
+                    "value": "production",
+                    "name": "NODE_ENV"
+                  },
+                  {
+                    "value": "3001",
+                    "name": "PORT"
+                  },
+                  {
+                    "value": "5432",
+                    "name": "DB_PORT"
+                  },
+                  {
+                    "value": "http://user-service:3002",
+                    "name": "USER_SERVICE_URL"
+                  },
+                  {
+                    "value": "auth_db",
+                    "name": "DB_NAME"
+                  },
+                  {
+                    "value": "/etc/fitness/rds/global-bundle.pem",
+                    "name": "DB_SSL_CA_FILE"
+                  }
+                ],
+                "name": "auth-service",
+                "readinessProbe": {
+                  "httpGet": {
+                    "port": 3001,
+                    "path": "/health"
+                  },
+                  "periodSeconds": 5
+                },
+                "envFrom": [
+                  {
+                    "secretRef": {
+                      "name": "auth-service-env"
+                    }
+                  }
+                ],
+                "volumeMounts": [
+                  {
+                    "name": "rds-ca",
+                    "mountPath": "/etc/fitness/rds",
+                    "readOnly": true
+                  }
+                ]
+              }
+            ],
+            "volumes": [
+              {
+                "configMap": {
+                  "name": "rds-ca"
+                },
+                "name": "rds-ca"
+              }
+            ]
+          },
+          "metadata": {
+            "labels": {
+              "app": "auth-service"
+            }
+          }
+        }
+      },
+      "metadata": {
+        "name": "auth-service"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "spec": {
+        "selector": {
+          "app": "auth-service"
+        },
+        "ports": [
+          {
+            "targetPort": 3001,
+            "port": 3001
+          }
+        ]
+      },
+      "metadata": {
+        "name": "auth-service"
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "spec": {
+        "selector": {
+          "matchLabels": {
+            "app": "user-service"
+          }
+        },
+        "replicas": 1,
+        "template": {
+          "spec": {
+            "topologySpreadConstraints": [
+              {
+                "labelSelector": {
+                  "matchLabels": {
+                    "app": "user-service"
+                  }
+                },
+                "whenUnsatisfiable": "ScheduleAnyway",
+                "topologyKey": "topology.kubernetes.io/zone",
+                "maxSkew": 1
+              }
+            ],
+            "containers": [
+              {
+                "image": "REGISTRY_PLACEHOLDER/user-service:LAB7_TAG",
+                "ports": [
+                  {
+                    "containerPort": 3002
+                  }
+                ],
+                "env": [
+                  {
+                    "value": "production",
+                    "name": "NODE_ENV"
+                  },
+                  {
+                    "value": "3002",
+                    "name": "PORT"
+                  },
+                  {
+                    "value": "5432",
+                    "name": "DB_PORT"
+                  },
+                  {
+                    "value": "user_db",
+                    "name": "DB_NAME"
+                  },
+                  {
+                    "value": "/etc/fitness/rds/global-bundle.pem",
+                    "name": "DB_SSL_CA_FILE"
+                  }
+                ],
+                "name": "user-service",
+                "readinessProbe": {
+                  "httpGet": {
+                    "port": 3002,
+                    "path": "/health"
+                  },
+                  "periodSeconds": 5
+                },
+                "envFrom": [
+                  {
+                    "secretRef": {
+                      "name": "user-service-env"
+                    }
+                  }
+                ],
+                "volumeMounts": [
+                  {
+                    "name": "rds-ca",
+                    "mountPath": "/etc/fitness/rds",
+                    "readOnly": true
+                  }
+                ]
+              }
+            ],
+            "volumes": [
+              {
+                "configMap": {
+                  "name": "rds-ca"
+                },
+                "name": "rds-ca"
+              }
+            ]
+          },
+          "metadata": {
+            "labels": {
+              "app": "user-service"
+            }
+          }
+        }
+      },
+      "metadata": {
+        "name": "user-service"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "spec": {
+        "selector": {
+          "app": "user-service"
+        },
+        "ports": [
+          {
+            "targetPort": 3002,
+            "port": 3002
+          }
+        ]
+      },
+      "metadata": {
+        "name": "user-service"
+      }
+    }
+  ]
+}
