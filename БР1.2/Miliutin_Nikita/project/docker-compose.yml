@@ -1,0 +1,228 @@
+name: br-lab4
+
+x-app: &app
+  image: br-lab4-app:1.0.0
+  restart: unless-stopped
+  init: true
+  mem_limit: 128m
+  cpus: 0.40
+  pids_limit: 64
+  read_only: true
+  tmpfs:
+    - /tmp:size=16m,mode=1777
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  logging:
+    driver: json-file
+    options:
+      max-size: 5m
+      max-file: "2"
+  networks: [backend]
+  healthcheck:
+    test: [CMD, node, -e, "fetch('http://127.0.0.1:' + process.env.PORT + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+    interval: 30s
+    timeout: 5s
+    start_period: 20s
+    retries: 3
+
+services:
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    hostname: rabbitmq
+    restart: unless-stopped
+    mem_limit: 384m
+    cpus: 0.50
+    pids_limit: 192
+    environment:
+      RABBITMQ_DEFAULT_USER: br_lab4
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Create the server-side .env first}
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "+S 2:2 +A 4"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    networks: [backend]
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "2"
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, -q, check_port_connectivity]
+      interval: 15s
+      timeout: 10s
+      start_period: 30s
+      retries: 6
+
+  auth:
+    <<: *app
+    command: [node, dist/services/auth/index.js]
+    environment:
+      PORT: "4001"
+
+  restaurants:
+    <<: *app
+    command: [node, dist/services/restaurants/index.js]
+    environment:
+      PORT: "4002"
+
+  tables:
+    <<: *app
+    command: [node, dist/services/tables/index.js]
+    environment:
+      PORT: "4003"
+
+  notifications:
+    <<: *app
+    command: [node, dist/services/notifications/index.js]
+    environment:
+      PORT: "4005"
+      RABBITMQ_URL: amqp://br_lab4:${RABBITMQ_PASSWORD}@rabbitmq:5672
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+        restart: true
+
+  reservations:
+    <<: *app
+    command: [node, dist/services/reservations/index.js]
+    environment:
+      PORT: "4004"
+      RESTAURANT_SERVICE_URL: http://restaurants:4002
+      TABLE_SERVICE_URL: http://tables:4003
+      RABBITMQ_URL: amqp://br_lab4:${RABBITMQ_PASSWORD}@rabbitmq:5672
+    depends_on:
+      restaurants:
+        condition: service_healthy
+      tables:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+        restart: true
+      notifications:
+        condition: service_healthy
+
+  gateway:
+    <<: *app
+    command: [node, dist/gateway/index.js]
+    networks: [backend, proxy]
+    ports:
+      - "127.0.0.1:13003:3003"
+    environment:
+      PORT: "3003"
+      AUTH_SERVICE_URL: http://auth:4001
+      RESTAURANT_SERVICE_URL: http://restaurants:4002
+      TABLE_SERVICE_URL: http://tables:4003
+      RESERVATION_SERVICE_URL: http://reservations:4004
+      NOTIFICATION_SERVICE_URL: http://notifications:4005
+    depends_on:
+      auth:
+        condition: service_healthy
+      restaurants:
+        condition: service_healthy
+      tables:
+        condition: service_healthy
+      reservations:
+        condition: service_healthy
+      notifications:
+        condition: service_healthy
+
+  node-exporter:
+    image: prom/node-exporter:v1.9.0
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    command:
+      - --web.listen-address=:19100
+      - --path.rootfs=/host
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run/credentials|var/lib/docker/.+)($|/)
+    volumes:
+      - /:/host:ro,rslave
+    logging:
+      driver: json-file
+      options: {max-size: 5m, max-file: "2"}
+
+  blackbox-exporter:
+    image: prom/blackbox-exporter:v0.26.0
+    restart: unless-stopped
+    command: [--config.file=/etc/blackbox/blackbox.yml]
+    volumes:
+      - ./monitoring/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+    networks: [backend]
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    networks: [backend, proxy]
+    depends_on: [node-exporter, blackbox-exporter]
+
+  loki:
+    image: grafana/loki:3.7.0
+    restart: unless-stopped
+    user: "0:0"
+    command: [-config.file=/etc/loki/loki.yml]
+    volumes:
+      - ./monitoring/loki.yml:/etc/loki/loki.yml:ro
+      - loki-data:/tmp/loki
+    networks: [backend]
+
+  alloy:
+    image: grafana/alloy:v1.8.2
+    restart: unless-stopped
+    user: "0:0"
+    command: [run, --storage.path=/var/lib/alloy, /etc/alloy/config.alloy]
+    volumes:
+      - ./monitoring/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloy-data:/var/lib/alloy
+    networks: [backend]
+    depends_on: [loki]
+
+  grafana:
+    image: grafana/grafana:11.5.2
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3007:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Create .env first}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SECURITY_COOKIE_SECURE: "true"
+      GF_SERVER_ROOT_URL: https://193.233.16.27:8443/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    networks: [backend, proxy]
+    depends_on: [prometheus, loki]
+
+networks:
+  proxy:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.41.0/24
+  backend:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.40.0/24
+
+volumes:
+  rabbitmq-data:
+  prometheus-data:
+  loki-data:
+  alloy-data:
+  grafana-data:

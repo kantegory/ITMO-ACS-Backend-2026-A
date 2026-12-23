@@ -1,0 +1,83 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notifications
+  namespace: restaurant-booking
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: notifications
+  template:
+    metadata:
+      labels:
+        app: notifications
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: notifications
+          image: restaurant-booking:local
+          imagePullPolicy: IfNotPresent
+          command: [node, dist/services/notifications/index.js]
+          ports:
+            - name: http
+              containerPort: 4005
+          env:
+            - name: PORT
+              value: "4005"
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-credentials
+                  key: PGPASSWORD
+            - name: RABBITMQ_URL
+              valueFrom:
+                secretKeyRef:
+                  name: rabbitmq-credentials
+                  key: url
+          envFrom:
+            - configMapRef:
+                name: database
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 75m
+              memory: 64Mi
+            limits:
+              cpu: 400m
+              memory: 192Mi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 15
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: notifications
+  namespace: restaurant-booking
+spec:
+  selector:
+    app: notifications
+  ports:
+    - name: http
+      port: 4005
+      targetPort: http

@@ -1,0 +1,82 @@
+name: Deploy restaurant booking
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'БР1.2/Miliutin_Nikita/project/**'
+      - '.github/workflows/deploy-restaurant-booking.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-restaurant-booking
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get repository
+        uses: actions/checkout@v4
+
+      - name: Configure SSH
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$SSH_HOST"
+          test "$SSH_HOST" = '193.233.16.27'
+          test -n "$SSH_USER"
+          test -n "$SSH_PRIVATE_KEY"
+          test -n "$SSH_KNOWN_HOSTS"
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/project_key
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/project_key ~/.ssh/known_hosts
+          ssh-keygen -F "$SSH_HOST" -f ~/.ssh/known_hosts > /dev/null
+          printf 'Host project-server\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/project_key\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n' "$SSH_HOST" "$SSH_USER" > ~/.ssh/config
+          chmod 600 ~/.ssh/config
+
+      - name: Upload project files
+        run: |
+          set -euo pipefail
+          PROJECT='БР1.2/Miliutin_Nikita/project'
+          tar -C "$PROJECT" -cf - .dockerignore package.json package-lock.json tsconfig.json src |
+            ssh project-server 'mkdir -p /opt/br-lab4/app /opt/br-lab4/deploy && tar -C /opt/br-lab4/app -xf -'
+          tar -C "$PROJECT" -cf - Dockerfile docker-compose.yml monitoring nginx-grafana.conf install-grafana-nginx.py |
+            ssh project-server 'tar -C /opt/br-lab4/deploy -xf -'
+
+      - name: Build and start project on server
+        run: |
+          set -euo pipefail
+          ssh project-server 'bash -se' <<'REMOTE'
+          set -euo pipefail
+          cd /opt/br-lab4/deploy
+          test -s .env
+          grep -q '^RABBITMQ_PASSWORD=' .env
+          if ! grep -q '^GRAFANA_ADMIN_PASSWORD=' .env; then
+            umask 077
+            printf 'GRAFANA_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 16)" >> .env
+          fi
+          chmod 600 .env
+          docker build --memory=512m -t br-lab4-app:1.0.0 -f /opt/br-lab4/deploy/Dockerfile /opt/br-lab4/app </dev/null
+          docker compose config --quiet </dev/null
+          docker compose up -d --wait --wait-timeout 240 </dev/null
+          docker compose ps </dev/null
+          curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 3 http://127.0.0.1:3007/api/health > /dev/null
+          python3 /opt/br-lab4/deploy/install-grafana-nginx.py </dev/null
+          systemctl is-active --quiet br-lab4-certbot.timer
+          REMOTE
+
+      - name: Check public HTTPS API
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 5 --retry-delay 2 https://193.233.16.27:8443/health | grep -q '"status":"ok"'
+          test "$(curl --fail --silent --show-error --retry 5 --retry-delay 2 -o /dev/null -w '%{http_code}' https://193.233.16.27:8443/grafana/login)" = '200'

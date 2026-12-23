@@ -1,0 +1,549 @@
+openapi: 3.0.3
+info:
+  title: Бронирование столиков
+  version: 1.0.0
+  description: Через публичный HTTPS доступны каталог и /health. Для остальных запросов откройте Swagger на локальном
+    Gateway или через SSH-туннель.
+servers:
+- url: /
+  description: Gateway, на котором открыта документация
+paths:
+  /:
+    get:
+      tags:
+      - Gateway
+      summary: Информация о Gateway
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - message
+                properties:
+                  message:
+                    type: string
+  /health:
+    get:
+      tags:
+      - Gateway
+      summary: Проверить Gateway
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - service
+                - status
+                properties:
+                  service:
+                    type: string
+                  status:
+                    type: string
+                    enum:
+                    - ok
+  /api/restaurants:
+    get:
+      tags:
+      - Restaurants
+      summary: Список ресторанов
+      parameters:
+      - name: city
+        in: query
+        schema:
+          type: string
+      - name: cuisine
+        in: query
+        schema:
+          type: string
+      - name: price_category
+        in: query
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Restaurant'
+  /api/restaurants/{id}:
+    get:
+      tags:
+      - Restaurants
+      summary: Карточка ресторана
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Restaurant'
+        '404':
+          description: Ресторан не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/restaurants/{id}/tables:
+    get:
+      tags:
+      - Tables
+      summary: Столики ресторана
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Table'
+  /api/auth/register:
+    post:
+      tags:
+      - Auth
+      summary: Регистрация
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Registration'
+            example:
+              full_name: Тестовый пользователь
+              email: student@example.com
+              password: demo-password
+      responses:
+        '201':
+          description: Создано
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResult'
+        '400':
+          description: Некорректные данные
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Пользователь уже существует
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/auth/login:
+    post:
+      tags:
+      - Auth
+      summary: Вход
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+            example:
+              email: student@example.com
+              password: demo-password
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResult'
+        '401':
+          description: Неверный логин или пароль
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/users/me:
+    get:
+      tags:
+      - Auth
+      summary: Профиль
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          description: Требуется токен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearerAuth: []
+  /api/reservations:
+    post:
+      tags:
+      - Reservations
+      summary: Создать бронь
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingInput'
+            example:
+              restaurant_id: 1
+              table_id: 1
+              reservation_datetime: '2030-07-01T18:00:00Z'
+              guest_count: 2
+      responses:
+        '201':
+          description: Создано
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - message
+                - reservation
+                properties:
+                  message:
+                    type: string
+                  reservation:
+                    $ref: '#/components/schemas/Reservation'
+        '400':
+          description: Некорректные данные или превышена вместимость
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Требуется токен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Ресторан или столик не найден
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Столик уже забронирован
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Сервис ресторанов или столиков недоступен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearerAuth: []
+  /api/reservations/my:
+    get:
+      tags:
+      - Reservations
+      summary: Мои брони
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Reservation'
+        '401':
+          description: Требуется токен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearerAuth: []
+  /api/reservations/{id}:
+    delete:
+      tags:
+      - Reservations
+      summary: Отменить бронь
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - message
+                properties:
+                  message:
+                    type: string
+        '401':
+          description: Требуется токен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Чужая бронь
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Бронь не найдена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearerAuth: []
+  /api/notifications:
+    get:
+      tags:
+      - Notifications
+      summary: Список уведомлений
+      responses:
+        '200':
+          description: Успешный ответ
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Notification'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    Error:
+      type: object
+      required:
+      - error
+      properties:
+        error:
+          type: object
+          required:
+          - code
+          - message
+          properties:
+            code:
+              type: integer
+            message:
+              type: string
+    User:
+      type: object
+      required:
+      - id
+      - full_name
+      - email
+      - phone
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        full_name:
+          type: string
+        email:
+          type: string
+        phone:
+          type: string
+          nullable: true
+    Credentials:
+      type: object
+      required:
+      - email
+      - password
+      properties:
+        email:
+          type: string
+        password:
+          type: string
+    Registration:
+      type: object
+      required:
+      - full_name
+      - email
+      - password
+      properties:
+        full_name:
+          type: string
+          minLength: 1
+        email:
+          type: string
+          minLength: 1
+        password:
+          type: string
+          minLength: 1
+        phone:
+          type: string
+          nullable: true
+    AuthResult:
+      type: object
+      required:
+      - message
+      - token
+      - user
+      properties:
+        message:
+          type: string
+        token:
+          type: string
+        user:
+          $ref: '#/components/schemas/User'
+    Restaurant:
+      type: object
+      required:
+      - id
+      - name
+      - description
+      - address
+      - city
+      - price_category
+      - cuisines
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        name:
+          type: string
+        description:
+          type: string
+        address:
+          type: string
+        city:
+          type: string
+        price_category:
+          type: string
+        cuisines:
+          type: array
+          items:
+            type: string
+    Table:
+      type: object
+      required:
+      - id
+      - restaurant_id
+      - table_number
+      - capacity
+      - location_description
+      - is_active
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        restaurant_id:
+          type: integer
+          minimum: 1
+        table_number:
+          type: integer
+          minimum: 1
+        capacity:
+          type: integer
+          minimum: 1
+        location_description:
+          type: string
+        is_active:
+          type: boolean
+    BookingInput:
+      type: object
+      required:
+      - restaurant_id
+      - table_id
+      - reservation_datetime
+      - guest_count
+      properties:
+        restaurant_id:
+          type: integer
+          minimum: 1
+        table_id:
+          type: integer
+          minimum: 1
+        reservation_datetime:
+          type: string
+          format: date-time
+        guest_count:
+          type: integer
+          minimum: 1
+    Reservation:
+      allOf:
+      - $ref: '#/components/schemas/BookingInput'
+      - type: object
+        required:
+        - id
+        - user_id
+        - status
+        properties:
+          id:
+            type: integer
+            minimum: 1
+          user_id:
+            type: integer
+            minimum: 1
+          status:
+            type: string
+            enum:
+            - confirmed
+            - cancelled
+    Notification:
+      type: object
+      required:
+      - id
+      - user_id
+      - type
+      - message
+      - source_event_id
+      - created_at
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        user_id:
+          type: integer
+          minimum: 1
+        type:
+          type: string
+          enum:
+          - reservation.created
+          - reservation.cancelled
+        message:
+          type: string
+        source_event_id:
+          type: string
+        created_at:
+          type: string
+          format: date-time
