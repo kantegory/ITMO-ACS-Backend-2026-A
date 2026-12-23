@@ -1,0 +1,25 @@
+# Include in the application repository. Runner with Docker, Compose and SSH.
+stages: [test, build, deploy]
+verify:
+  stage: test
+  script:
+    - python -m pytest -q tests/routers tests/connectors
+package:
+  stage: build
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"'
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
+    - docker build -f docker/Dockerfile -t "$CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA" .
+    - docker push "$CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA"
+deploy_vm:
+  stage: deploy
+  resource_group: lab-vm
+  environment: lab-vm
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"'
+  script:
+    - chmod 600 "$SSH_KEY"
+    - |
+      ssh -i "$SSH_KEY" -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$KNOWN_HOSTS" "$VM_TARGET" \
+        "cd /opt/lab && export BACKEND_IMAGE='$CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA' && docker compose config --quiet && docker compose pull backend && docker compose up -d --wait --wait-timeout 120 backend && curl -fsS -o /dev/null http://127.0.0.1:8080/"

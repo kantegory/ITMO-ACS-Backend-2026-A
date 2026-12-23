@@ -13,7 +13,7 @@ with redirect_stdout(StringIO()):
     from app.routers.deps.db import get_db
     from app.schemas.pagination import Page
     from app.schemas.pipeline import PipelineResponse
-    
+
 rows = [PipelineResponse(id=i, name=f'run-{i}', jobs=[dict(name='score',status='completed')],
         date_created=datetime(2026,1,1),status='completed',pipeline_type='custom') for i in range(1,51)]
 pages = {n:Page(items=rows[:n],total=50,page=1,size=n,pages=50//n) for n in (10,50)}
@@ -27,7 +27,7 @@ async def run():
     key = secrets.token_hex(16)
     settings.service_master_key = SecretStr(key)
     app.dependency_overrides[get_db] = fake_db
-    writer = csv.writer(sys.stdout)
+    writer = csv.writer(sys.stdout, lineterminator='\n')
     writer.writerow(['repeat','clients','size','n','rps','p95_ms','p99_ms','errors','bytes','cpu_s'])
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app,root_path='/api'),
                                  base_url='http://test',headers={'Authorization':key}) as client:

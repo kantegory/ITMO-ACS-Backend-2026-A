@@ -1,0 +1,35 @@
+# Standalone pipeline for a protected GitLab runner with Docker, Helm and kubectl.
+stages: [verify, publish, release]
+verify:
+  stage: verify
+  script:
+    - python -m pytest -q tests/routers tests/connectors
+    - helm lint "$API_CHART" -f "$API_VALUES"
+    - helm lint "$UI_CHART" -f "$UI_VALUES"
+publish:
+  stage: publish
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"'
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
+    - docker build -f docker/Dockerfile -t "$CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA" .
+    - docker build -f docker/frontend.Dockerfile -t "$CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA" frontend
+    - docker push "$CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA"
+    - docker push "$CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA"
+release:
+  stage: release
+  resource_group: lab-cluster
+  environment: lab-cluster
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE == "push"'
+  script:
+    - kubectl config use-context "$LAB_CONTEXT"
+    - |
+      deploy() {
+        helm upgrade --install "$1" "$2" -n "$LAB_NAMESPACE" -f "$3" \
+          --set-string image.repository="$CI_REGISTRY_IMAGE/$4" \
+          --set-string image.tag="$CI_COMMIT_SHA" --atomic --wait --timeout 5m
+      }
+      deploy "$API_RELEASE" "$API_CHART" "$API_VALUES" backend
+      deploy "$UI_RELEASE" "$UI_CHART" "$UI_VALUES" frontend
+    - curl -fsS -o /dev/null "$LAB_URL"
