@@ -1,0 +1,261 @@
+openapi: 3.1.0
+info:
+  title: Auth Service
+  version: 1.2.0
+  description: |
+    Регистрация, вход и профиль пользователя. Выдаёт JWT, которым проверяют
+    запросы остальные сервисы. Своя база `auth_db`, порт 8001.
+    Снаружи доступен только через API Gateway.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: /
+    description: тот же хост, на котором открыт Swagger UI (API Gateway)
+tags:
+  - name: auth
+    description: регистрация, вход, обновление токена
+  - name: users
+    description: профиль текущего пользователя
+paths:
+  /api/v1/auth/register:
+    post:
+      tags: [auth]
+      operationId: register
+      summary: Регистрация
+      description: Создаёт пользователя. Пароль хранится в виде bcrypt-хеша и в ответ не попадает.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "201":
+          description: пользователь создан
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          description: email уже занят
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: { code: EMAIL_TAKEN, message: email занят, status: 400 }
+        "422":
+          $ref: "#/components/responses/ValidationError"
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Вход
+      description: Возвращает access-токен на 1 час и refresh-токен на 7 дней.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: токены выданы
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tokens"
+        "401":
+          description: неверный email или пароль
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                error: { code: UNAUTHORIZED, message: неверный email или пароль, status: 401 }
+  /api/v1/auth/refresh:
+    post:
+      tags: [auth]
+      operationId: refresh
+      summary: Обновление токенов
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token:
+                  type: string
+                  example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+      responses:
+        "200":
+          description: новая пара токенов
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tokens"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/v1/users/me:
+    get:
+      tags: [users]
+      operationId: getMe
+      summary: Профиль текущего пользователя
+      responses:
+        "200":
+          description: профиль
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [users]
+      operationId: updateMe
+      summary: Изменение имени и телефона
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  example: Анна Смирнова
+                phone_num:
+                  type: string
+                  example: "+79991234567"
+      responses:
+        "200":
+          description: обновлённый профиль
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    RegisterRequest:
+      type: object
+      required: [email, password, name]
+      properties:
+        email:
+          type: string
+          format: email
+          example: anna@example.com
+        password:
+          type: string
+          format: password
+          example: secret123
+        name:
+          type: string
+          example: Анна
+        phone_num:
+          type: string
+          example: "+79991234567"
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: anna@example.com
+        password:
+          type: string
+          format: password
+          example: secret123
+    Tokens:
+      type: object
+      properties:
+        access_token:
+          type: string
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        refresh_token:
+          type: string
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        expires_in:
+          type: integer
+          example: 3600
+    User:
+      type: object
+      properties:
+        user_id:
+          type: integer
+          example: 1
+        email:
+          type: string
+          format: email
+          example: anna@example.com
+        name:
+          type: string
+          example: Анна
+        phone_num:
+          type: [string, "null"]
+          example: "+79991234567"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              example: NOT_FOUND
+            message:
+              type: string
+              example: не найден
+            status:
+              type: integer
+              example: 404
+  responses:
+    Unauthorized:
+      description: нет токена или токен невалиден
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: { code: UNAUTHORIZED, message: токен невалиден, status: 401 }
+    NotFound:
+      description: не найдено
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: { code: NOT_FOUND, message: не найден, status: 404 }
+    ValidationError:
+      description: невалидные данные
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: { code: VALIDATION_ERROR, message: невалидные данные, status: 422 }
+security:
+  - bearerAuth: []

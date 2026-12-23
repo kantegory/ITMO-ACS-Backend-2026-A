@@ -1,0 +1,56 @@
+- name: Каталог мониторинга
+  ansible.builtin.file:
+    path: "{{ monitoring_dir }}"
+    state: directory
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0755"
+
+- name: Копирование конфигов мониторинга
+  ansible.posix.synchronize:
+    src: "{{ monitoring_src }}"
+    dest: "{{ monitoring_dir }}/"
+    delete: true
+    owner: false
+    group: false
+    rsync_opts:
+      - "--chmod=D755,F644"
+      - "--exclude=.env"
+  register: monitoring_files
+
+- name: Владелец файлов мониторинга
+  ansible.builtin.file:
+    path: "{{ monitoring_dir }}"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    recurse: true
+
+- name: Файл .env с паролем Grafana
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ monitoring_dir }}/.env"
+    owner: "{{ deploy_user }}"
+    group: "{{ deploy_user }}"
+    mode: "0600"
+  register: monitoring_env
+
+- name: Доступ к node-exporter из контейнеров
+  community.general.ufw:
+    rule: allow
+    port: "9100"
+    proto: tcp
+    from_ip: 172.16.0.0/12
+
+- name: Запуск стека мониторинга
+  community.docker.docker_compose_v2:
+    project_src: "{{ monitoring_dir }}"
+    recreate: "{{ 'always' if monitoring_files.changed or monitoring_env.changed else 'auto' }}"
+    remove_orphans: true
+
+- name: Проверка Grafana через nginx
+  ansible.builtin.uri:
+    url: http://127.0.0.1/grafana/api/health
+  register: grafana_health
+  until: grafana_health.status == 200
+  retries: 30
+  delay: 3

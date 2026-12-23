@@ -1,0 +1,59 @@
+alertmanager:
+  enabled: false
+
+prometheus:
+  prometheusSpec:
+    retention: 3d
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+    additionalScrapeConfigs:
+      - job_name: health
+        metrics_path: /probe
+        params:
+          module: [http_2xx]
+        static_configs:
+          - targets: ["http://gateway.restaurant-booking:3000/health"]
+            labels: { service: api-gateway }
+          - targets: ["http://auth.restaurant-booking:8001/health"]
+            labels: { service: auth-service }
+          - targets: ["http://restaurant.restaurant-booking:8002/health"]
+            labels: { service: restaurant-service }
+          - targets: ["http://booking.restaurant-booking:8003/health"]
+            labels: { service: booking-service }
+        relabel_configs:
+          - source_labels: [__address__]
+            target_label: __param_target
+          - source_labels: [__param_target]
+            target_label: instance
+          - target_label: __address__
+            replacement: blackbox-prometheus-blackbox-exporter.monitoring:9115
+
+grafana:
+  image:
+    registry: dockerhub.timeweb.cloud
+  admin:
+    existingSecret: grafana-admin
+    userKey: user
+    passwordKey: password
+  grafana.ini:
+    server:
+      root_url: "%(protocol)s://%(domain)s/grafana/"
+      serve_from_sub_path: true
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    path: /grafana
+    pathType: Prefix
+    hosts: []
+  additionalDataSources:
+    - name: Loki
+      uid: loki
+      type: loki
+      access: proxy
+      url: http://loki.monitoring:3100
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard

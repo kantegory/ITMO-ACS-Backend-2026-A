@@ -1,0 +1,107 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: restaurant
+  namespace: restaurant-booking
+  labels:
+    app: restaurant
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app: restaurant
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        app: restaurant
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: restaurant
+      containers:
+        - name: restaurant
+          image: restaurant
+          ports:
+            - containerPort: 8002
+          envFrom:
+            - configMapRef:
+                name: db-config
+          env:
+            - name: DB_NAME
+              value: "restaurant_db"
+            - name: DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: db
+                  key: host
+            - name: DB_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: db
+                  key: password
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "10"]
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8002
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8002
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: yandex-ca
+              mountPath: /etc/yandex
+              readOnly: true
+      volumes:
+        - name: yandex-ca
+          configMap:
+            name: yandex-ca
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: restaurant
+  namespace: restaurant-booking
+spec:
+  selector:
+    app: restaurant
+  ports:
+    - port: 8002
+      targetPort: 8002
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: restaurant
+  namespace: restaurant-booking
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: restaurant
