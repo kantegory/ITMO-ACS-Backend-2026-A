@@ -1,0 +1,63 @@
+---
+- name: Prepare the isolated application VM
+  hosts: lab
+  become: true
+  vars:
+    root: /opt/lab
+  tasks:
+    - name: Install Docker and Compose on Ubuntu 24.04
+      ansible.builtin.apt:
+        name: [docker.io, docker-compose-v2, ca-certificates]
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+    - name: Enable Docker
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+    - name: Limit access to the application directory
+      ansible.builtin.file:
+        path: "{{ root }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0750'
+    - name: Inspect the pre-staged release
+      ansible.builtin.stat:
+        path: "{{ root }}/{{ item }}"
+      loop: [compose.yaml, .env]
+      register: release
+      no_log: true
+    - name: Check the files and secret permissions
+      ansible.builtin.assert:
+        that:
+          - release.results[0].stat.isreg | default(false)
+          - release.results[1].stat.isreg | default(false)
+          - release.results[1].stat.mode == '0600'
+          - release.results[1].stat.uid == 0
+        fail_msg: Stage compose.yaml and a root-owned .env with mode 0600.
+    - name: Validate Compose before deployment
+      ansible.builtin.command: docker compose config --quiet
+      args:
+        chdir: "{{ root }}"
+      changed_when: false
+      no_log: true
+    - name: Reconcile containers
+      ansible.builtin.command: docker compose up -d --wait --wait-timeout 120
+      args:
+        chdir: "{{ root }}"
+      environment:
+        COMPOSE_PROGRESS: plain
+      register: launch
+      changed_when: "launch.stderr is search('Created|Recreated|Started|Built')"
+      no_log: true
+    - name: Check the gateway
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8080/
+        follow_redirects: none
+        status_code: [200, 302]
+      register: gateway
+      retries: 6
+      delay: 5
+      until: gateway is succeeded
