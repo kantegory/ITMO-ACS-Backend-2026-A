@@ -1,0 +1,92 @@
+{{- $mlCore := index .Values.components "ml-core" -}}
+{{- $tag := required "Specify images.tag with the published immutable tag" .Values.images.tag -}}
+
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: {{ .Release.Name }}-ml-core
+
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: 1
+  {{- end }}
+
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: ml-core
+
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: ml-core
+
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+
+      imagePullSecrets:
+        - name: {{ .Values.images.pullSecret }}
+
+      containers:
+        - name: ml-core
+          image: "{{ .Values.images.registry }}/{{ $mlCore.image }}:{{ $tag }}"
+
+          {{- with $mlCore.command }}
+          command: {{ toJson . }}
+          {{- end }}
+
+          resources:
+            requests: {{ toJson $mlCore.requests }}
+            limits: {{ toJson $mlCore.limits }}
+
+          envFrom:
+            - secretRef:
+                name: {{ .Values.secrets.ml }}
+
+          env:
+            - name: ML_BACKEND_ORIGIN
+              value: "http://{{ .Release.Name }}-backend:8000"
+
+          ports:
+            - name: http
+              containerPort: {{ $mlCore.port }}
+
+          startupProbe:
+            httpGet:
+              path: {{ $mlCore.health }}
+              port: http
+            periodSeconds: 5
+            failureThreshold: 60
+
+          readinessProbe:
+            httpGet:
+              path: {{ $mlCore.health }}
+              port: http
+            timeoutSeconds: 3
+
+          livenessProbe:
+            httpGet:
+              path: {{ $mlCore.health }}
+              port: http
+            timeoutSeconds: 3
+            failureThreshold: 5
+
+---
+apiVersion: v1
+kind: Service
+
+metadata:
+  name: {{ .Release.Name }}-ml-core
+
+spec:
+  selector:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: ml-core
+
+  ports:
+    - name: http
+      port: {{ $mlCore.port }}
+      targetPort: http
