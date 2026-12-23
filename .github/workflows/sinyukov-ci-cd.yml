@@ -48,10 +48,14 @@ jobs:
       - name: Build application
         run: npm run build
 
-  docker-build:
-    name: Build ${{ matrix.service }}
+    docker-build:
+    name: Build and publish ${{ matrix.service }}
     needs: compile
     runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: write
 
     strategy:
       fail-fast: false
@@ -73,6 +77,21 @@ jobs:
         run: |
           docker build \
             --platform linux/amd64 \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
             -f apps/${{ matrix.service }}/Dockerfile \
             -t reserva-${{ matrix.service }}:ci \
             .
+
+      - name: Publish image to GHCR
+        if: ${{ github.repository == 'MrL013/ITMO-ACS-Backend-2026-A' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io \
+            -u "$GITHUB_ACTOR" --password-stdin
+
+          IMAGE="ghcr.io/mrl013/reserva-${{ matrix.service }}:${GITHUB_SHA}"
+
+          docker tag reserva-${{ matrix.service }}:ci "$IMAGE"
+          docker push "$IMAGE"
+          docker logout ghcr.io
