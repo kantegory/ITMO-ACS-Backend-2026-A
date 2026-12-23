@@ -1,0 +1,85 @@
+services:
+  auth-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: auth_db
+      POSTGRES_USER: fitness
+      POSTGRES_PASSWORD: fitness
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fitness -d auth_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  user-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: user_db
+      POSTGRES_USER: fitness
+      POSTGRES_PASSWORD: fitness
+    ports:
+      - "5434:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fitness -d user_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  user-service:
+    build:
+      context: .
+      dockerfile: apps/user-service/Dockerfile
+    environment:
+      NODE_ENV: production
+      PORT: 3002
+      JWT_SECRET_KEY: dev_secret
+      DB_HOST: user-db
+      DB_PORT: 5432
+      DB_USER: fitness
+      DB_PASSWORD: fitness
+      DB_NAME: user_db
+    ports:
+      - "3002:3002"
+    depends_on:
+      user-db:
+        condition: service_healthy
+
+  auth-service:
+    build:
+      context: .
+      dockerfile: apps/auth-service/Dockerfile
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      JWT_SECRET_KEY: dev_secret
+      JWT_ACCESS_TOKEN_LIFETIME: 1h
+      DB_HOST: auth-db
+      DB_PORT: 5432
+      DB_USER: fitness
+      DB_PASSWORD: fitness
+      DB_NAME: auth_db
+      USER_SERVICE_URL: http://user-service:3002
+    ports:
+      - "3001:3001"
+    depends_on:
+      auth-db:
+        condition: service_healthy
+      user-service:
+        condition: service_started
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: apps/api-gateway/Dockerfile
+    environment:
+      NODE_ENV: production
+      PORT: 8080
+      AUTH_SERVICE_URL: http://auth-service:3001
+      USER_SERVICE_URL: http://user-service:3002
+    ports:
+      - "8080:8080"
+    depends_on:
+      - auth-service
+      - user-service

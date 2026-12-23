@@ -1,0 +1,44 @@
+name: Fitness cloud images
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - LAB7/fitness-project/**
+      - .github/workflows/fitness-cloud.yml
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: LAB7/fitness-project/package-lock.json
+      - name: Build and test
+        working-directory: LAB7/fitness-project
+        run: |
+          npm ci
+          npm run build
+          npm test
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the three service images
+        working-directory: LAB7/fitness-project
+        run: |
+          registry="ghcr.io/${GITHUB_REPOSITORY,,}"
+          for service in api-gateway auth-service user-service; do
+            image="$registry/$service:$GITHUB_SHA"
+            docker build -f "apps/$service/Dockerfile" -t "$image" .
+            docker push "$image"
+          done
+          printf 'Registry: `%s`\n\nImage tag: `%s`\n' "$registry" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
