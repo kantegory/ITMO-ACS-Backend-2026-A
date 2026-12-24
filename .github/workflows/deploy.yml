@@ -2,73 +2,76 @@ name: Deploy to Yandex Cloud
 
 on:
   push:
-    branches: ["hw6"]
+    branches: [hw6]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: carpetshop-yandex-hw6
+  cancel-in-progress: false
 
 jobs:
   deploy:
-    runs-on: ubuntu-latest
-
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Check SSH reachability (diagnostic)
-        continue-on-error: true
-        run: |
-          for p in 22 2222; do
-            echo "== ssh-keyscan port $p"
-            ssh-keyscan -T 10 -p $p ${{ secrets.SSH_HOST }} 2>&1 | head -n 3
-          done
-
-      - name: Deploy via SSH
-        timeout-minutes: 15
+      - name: Update server checkout
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           port: 22
-          script_stop: true
-          command_timeout: 20m
+          command_timeout: 5m
           script: |
             set -e
-
             cd /var/www/apps/carpetshop
-
-            echo "Fetching latest changes..."
             git fetch origin hw6
             git checkout -B hw6 FETCH_HEAD
             git log --oneline -1
 
-            echo "Building images..."
+      - name: Validate Compose and build images
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          port: 22
+          command_timeout: 20m
+          script: |
+            set -e
+            cd /var/www/apps/carpetshop
+            docker compose config -q
             docker compose build --build-arg NPM_REGISTRY=https://registry.npmmirror.com/
 
-            echo "Starting containers..."
+      - name: Start services and refresh gateway
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          port: 22
+          command_timeout: 5m
+          script: |
+            set -e
+            cd /var/www/apps/carpetshop
             docker compose up -d --remove-orphans
-
-            echo "Recreating API Gateway..."
             docker compose up -d --no-deps --force-recreate api-gateway
-
-            echo "Waiting for services..."
-            sleep 10
-
-            echo "Checking containers..."
             docker compose ps
 
-            echo "Checking health endpoint..."
-            curl -fsS \
-              --retry 10 \
-              --retry-delay 3 \
-              --retry-connrefused \
-              http://localhost:8000/health
-
-            echo ""
-            echo "Checking actual API endpoint..."
-            curl -fsS \
-              --retry 10 \
-              --retry-delay 3 \
-              --retry-connrefused \
-              http://localhost:8000/api/v1/carpets
-
-            echo ""
-            echo "Deployment finished successfully!"
+      - name: Verify gateway and catalog
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          port: 22
+          command_timeout: 5m
+          script: |
+            set -e
+            cd /var/www/apps/carpetshop
+            for path in health api/v1/carpets; do
+              curl -fsS --max-time 10 --retry 10 --retry-delay 3 --retry-connrefused "http://localhost:8000/$path"
+              echo
+            done
