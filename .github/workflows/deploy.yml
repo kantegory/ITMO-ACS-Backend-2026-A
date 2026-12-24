@@ -16,13 +16,42 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
-      - name: Update server checkout
+      - name: Test SSH login on port 22
+        id: primary
+        continue-on-error: true
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           port: 22
+          timeout: 15s
+          command_timeout: 15s
+          script: 'true'
+
+      - name: Test SSH login on port 2222
+        if: steps.primary.outcome == 'failure'
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          port: 2222
+          timeout: 15s
+          command_timeout: 15s
+          script: 'true'
+
+      - name: Select verified SSH port
+        id: ssh
+        run: echo "port=${{ steps.primary.outcome == 'success' && '22' || '2222' }}" >> "$GITHUB_OUTPUT"
+
+      - name: Update server checkout
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          port: ${{ steps.ssh.outputs.port }}
           command_timeout: 5m
           script: |
             set -e
@@ -37,7 +66,7 @@ jobs:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          port: 22
+          port: ${{ steps.ssh.outputs.port }}
           command_timeout: 20m
           script: |
             set -e
@@ -51,7 +80,7 @@ jobs:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          port: 22
+          port: ${{ steps.ssh.outputs.port }}
           command_timeout: 5m
           script: |
             set -e
@@ -66,7 +95,7 @@ jobs:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          port: 22
+          port: ${{ steps.ssh.outputs.port }}
           command_timeout: 5m
           script: |
             set -e
