@@ -1,0 +1,78 @@
+---
+- name: Deploy Carpet Shop from the staged lab3 archive
+  hosts: local_vm
+  become: true
+  vars:
+    app: /opt/carpetshop
+  tasks:
+    - name: Extract application sources
+      ansible.builtin.unarchive:
+        src: "{{ playbook_dir }}/app.tgz"
+        dest: "{{ app }}"
+        remote_src: true
+
+    - name: Keep credentials and database files outside the build context
+      ansible.builtin.copy:
+        dest: "{{ app }}/.dockerignore"
+        content: |
+          .env
+          dbs
+          node_modules
+
+    - name: Generate local application secrets once
+      ansible.builtin.copy:
+        dest: "{{ app }}/.env"
+        mode: '0600'
+        force: false
+        content: |
+          JWT_SECRET_KEY={{ lookup('password', '/dev/null length=48 chars=ascii_letters,digits') }}
+          SERVICE_KEY={{ lookup('password', '/dev/null length=48 chars=ascii_letters,digits') }}
+          INIT_ADMIN=false
+      no_log: true
+
+    - name: Publish only the local gateway
+      ansible.builtin.copy:
+        dest: "{{ app }}/docker-compose.override.yml"
+        content: |
+          services:
+            db:
+              ports: !reset []
+            rabbitmq:
+              ports: !reset []
+            identity-service:
+              ports: !reset []
+            catalog-service:
+              ports: !reset []
+            order-service:
+              ports: !reset []
+            cart-service:
+              ports: !reset []
+            review-service:
+              ports: !reset []
+            api-gateway:
+              ports: !override ["127.0.0.1:8000:80"]
+
+    - name: Validate Compose
+      ansible.builtin.command: docker compose config -q
+      args:
+        chdir: "{{ app }}"
+      changed_when: false
+
+    - name: Build and start services
+      ansible.builtin.command: docker compose up -d --build
+      args:
+        chdir: "{{ app }}"
+      register: result
+      changed_when: result.stderr is search('Started|Created|Recreated')
+
+    - name: Verify the gateway and catalog
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:8000/{{ item }}"
+        status_code: 200
+      loop:
+        - health
+        - api/v1/carpets
+      register: response
+      until: response.status == 200
+      retries: 20
+      delay: 3

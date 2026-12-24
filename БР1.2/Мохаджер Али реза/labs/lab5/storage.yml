@@ -1,0 +1,81 @@
+---
+- name: Prepare dedicated Docker storage
+  hosts: local_vm
+  become: true
+  vars:
+    disk: /dev/disk/by-id/ata-VBOX_HARDDISK_VB2a0a2803-d412ef96
+    target: /var/lib/docker
+  tasks:
+    - name: Verify the dedicated disk before making changes
+      ansible.builtin.shell: |
+        set -eu
+        dev="{{ disk }}"
+        dest="{{ target }}"
+        test "$(lsblk -dnro SERIAL "$dev")" = VB2a0a2803-d412ef96
+        test "$(blockdev --getsize64 "$dev")" = 16106127360
+        test "$(lsblk -nro TYPE "$dev")" = disk
+        test ! -L "$dest"
+        if mountpoint -q "$dest"; then
+          test "$(findmnt -no SOURCE -M "$dest")" = "$(readlink -f "$dev")"
+        elif test -d "$dest"; then
+          test -z "$(ls -A "$dest")"
+        else
+          test ! -e "$dest"
+        fi
+        fs=$(lsblk -dnro FSTYPE "$dev")
+        if test -z "$fs"; then
+          test -z "$(wipefs -n --noheadings -o TYPE "$dev")"
+          cmp -n 16106127360 "$dev" /dev/zero
+          echo blank
+        else
+          test "$fs" = ext4
+          test "$(lsblk -dnro LABEL "$dev")" = lab5-docker
+          echo ready
+        fi
+      changed_when: false
+      register: storage
+      check_mode: false
+
+    - name: Format only the verified zero-filled disk
+      ansible.builtin.command: mkfs.ext4 -L lab5-docker {{ disk }}
+      when: storage.stdout == 'blank'
+
+    - name: Read filesystem UUID
+      ansible.builtin.command: blkid -s UUID -o value {{ disk }}
+      register: fs_uuid
+      changed_when: false
+      check_mode: false
+      when: not ansible_check_mode or storage.stdout == 'ready'
+
+    - name: Create mount point
+      ansible.builtin.file:
+        path: "{{ target }}"
+        state: directory
+        mode: '0710'
+      when: not ansible_facts.mounts | selectattr('mount', 'equalto', target) | list
+
+    - name: Configure persistent storage
+      when: not ansible_check_mode or storage.stdout == 'ready'
+      block:
+        - name: Persist mount by UUID
+          ansible.builtin.lineinfile:
+            path: /etc/fstab
+            line: "UUID={{ fs_uuid.stdout }} {{ target }} ext4 defaults 0 2"
+            backup: true
+            validate: /usr/bin/findmnt --verify --tab-file %s
+          register: fstab
+
+        - name: Reload systemd mount definitions
+          ansible.builtin.systemd_service:
+            daemon_reload: true
+          when: fstab.changed
+
+        - name: Mount Docker storage
+          ansible.builtin.command: mount {{ target }}
+          when: not ansible_facts.mounts | selectattr('mount', 'equalto', target) | list
+
+        - name: Restrict Docker storage access
+          ansible.builtin.file:
+            path: "{{ target }}"
+            state: directory
+            mode: '0710'

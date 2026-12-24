@@ -1,0 +1,50 @@
+---
+- name: Proxy Carpet Shop through Debian nginx
+  hosts: local_vm
+  become: true
+  vars:
+    proxy_port: 8085
+    proxy_ip: "{{ ansible_facts.default_ipv4.address }}"
+  tasks:
+    - name: Install a dedicated virtual host
+      ansible.builtin.copy:
+        dest: /etc/nginx/conf.d/lab5-carpetshop.conf
+        mode: '0644'
+        content: |
+          server {
+              listen {{ proxy_ip }}:{{ proxy_port }};
+              server_name _;
+              location / {
+                  proxy_pass http://127.0.0.1:8000;
+                  proxy_set_header Host $http_host;
+                  proxy_set_header X-Real-IP $remote_addr;
+                  proxy_set_header X-Forwarded-For $remote_addr;
+                  proxy_set_header X-Forwarded-Proto $scheme;
+              }
+          }
+      notify: Reload nginx
+
+    - name: Validate full nginx configuration
+      ansible.builtin.command: nginx -t
+      changed_when: false
+
+    - name: Apply validated changes before testing
+      ansible.builtin.meta: flush_handlers
+
+    - name: Verify API via nginx
+      ansible.builtin.uri:
+        url: "http://{{ proxy_ip }}:{{ proxy_port }}/{{ item }}"
+        use_proxy: false
+      loop:
+        - health
+        - api/v1/carpets
+      register: check
+      until: check.status == 200
+      retries: 5
+      delay: 1
+
+  handlers:
+    - name: Reload nginx
+      ansible.builtin.systemd_service:
+        name: nginx
+        state: reloaded
