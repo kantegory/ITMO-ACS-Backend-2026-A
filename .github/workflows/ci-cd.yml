@@ -95,3 +95,51 @@ jobs:
           docker tag reserva-${{ matrix.service }}:ci "$IMAGE"
           docker push "$IMAGE"
           docker logout ghcr.io
+  deploy:
+    name: Deploy to Kubernetes
+    needs: docker-build
+    if: ${{ success() && github.repository == 'MrL013/ITMO-ACS-Backend-2026-A' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    concurrency:
+      group: reserva-production
+      cancel-in-progress: false
+
+    steps:
+      - name: Deploy via SSH
+        working-directory: ${{ runner.temp }}
+
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+
+        run: |
+          set -euo pipefail
+
+          SSH_DIR="$(mktemp -d)"
+          trap 'rm -rf "$SSH_DIR"' EXIT
+
+          chmod 700 "$SSH_DIR"
+
+          printf '%s\n' "$VPS_SSH_PRIVATE_KEY" |
+            tr -d '\r' > "$SSH_DIR/id_ed25519"
+
+          printf '%s\n' "$VPS_KNOWN_HOSTS" |
+            tr -d '\r' > "$SSH_DIR/known_hosts"
+
+          chmod 600 "$SSH_DIR/id_ed25519"
+          chmod 600 "$SSH_DIR/known_hosts"
+
+          printf '%s\n' "$GITHUB_SHA" | ssh -T \
+            -i "$SSH_DIR/id_ed25519" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o HostKeyAlgorithms=ssh-ed25519 \
+            -o UserKnownHostsFile="$SSH_DIR/known_hosts" \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=30 \
+            "reserva-deploy@$VPS_HOST"
