@@ -8,6 +8,8 @@ on:
 permissions:
   contents: read
   packages: write
+env:
+  GATE_TEST: ${{ startsWith(github.event.head_commit.message, 'test(hw8-gate):') }}
 jobs:
   changes:
     if: github.repository == 'alirzw-mhjr/ITMO-ACS-Backend-2026-A'
@@ -30,7 +32,12 @@ jobs:
         run: |
           docker compose -f compose.build.yaml config -q
           for file in ci/*.mjs ci/*.cjs; do node --check "$file"; done
-          node ci/changes.mjs "$BEFORE"
+          if [[ $GATE_TEST == true ]]; then
+            echo 'build=["identity-service"]' >> "$GITHUB_OUTPUT"
+            echo 'deploy=[]' >> "$GITHUB_OUTPUT"
+          else
+            node ci/changes.mjs "$BEFORE"
+          fi
   publish:
     needs: changes
     if: needs.changes.outputs.build != '[]'
@@ -50,6 +57,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Build and test selected images
+        env:
+          NEGATIVE: "${{ startsWith(github.event.head_commit.message, 'test(hw8-gate): negative') }}"
         run: |
           set -euo pipefail
           for s in $(jq -r '.[]' <<< "$BUILD"); do
@@ -64,10 +73,16 @@ jobs:
             if [[ $s == api-gateway ]]; then
               docker run --rm --network none --add-host={identity,catalog,cart,order,review}-service:127.0.0.1 "$img" nginx -t
             else
+              if [[ $NEGATIVE == true ]]; then
+                echo 'Negative CI drill: expect 503 instead of 200 in the runner only'
+                sed -i 's/assert.equal(health?.status,200)/assert.equal(health?.status,503)/' ci/api.mjs
+                grep -F 'assert.equal(health?.status,503)' ci/api.mjs
+              fi
               node ci/test.mjs "$img" "$s"
             fi
           done
       - name: Publish and verify SHA tags and digests
+        if: env.GATE_TEST != 'true'
         id: push
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
