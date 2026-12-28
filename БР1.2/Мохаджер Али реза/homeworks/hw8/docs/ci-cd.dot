@@ -1,0 +1,49 @@
+digraph CarpetShop {
+ graph [bgcolor="white", pad=0.28, nodesep=0.30, ranksep=0.36, fontname="Arial", fontsize=20, fontcolor="#15304e", labelloc=t, label="CarpetShop    /    Сборка и доставка в K3s\n "]
+ node [shape=box, style="rounded,filled", fontname="Arial", fontsize=13, margin="0.18,0.12", color="#a6bfd9", fillcolor="#eff6ff", fontcolor="#15304e"]
+ edge [arrowsize=0.72, color="#456787", fontname="Arial", fontsize=11, fontcolor="#385675"]
+ subgraph cluster_ci {
+  label="01    GitHub Actions   ·   непрерывная интеграция"; fontsize=15; labeljust=l; color="#c5d6e8"; style=rounded; margin=16
+  {rank=same; push[label="Git push\nветка hw8"]; diff[label="git diff\nвыбор сервисов"]; build[label="Docker Build\nвыбранные образы"]; test[label="Тесты Node.js и PostgreSQL\nпроверка nginx -t"]}
+  push -> diff -> build -> test
+  stop[label="Ошибка теста\nпубликация и CD пропущены",fillcolor="#fff0eb",color="#df9580"]
+  check[label="Только workflow\nпроверка без публикации"]
+  reg[label="GHCR\nтег Git SHA и проверка digest",fillcolor="#193e68",fontcolor=white]
+  {rank=same; reg; check; stop}
+  stop -> check -> reg [style=invis]
+
+  test -> stop [label="ошибка",color="#be563b"]
+  test -> check [label="проверка"]
+  test -> reg [label="успех"]
+ }
+ subgraph cluster_cd {
+  label="02    Доставка   ·   один сервис за раз"; fontsize=15; labeljust=l; color="#8fc7c1"; style=rounded; margin=16
+  node [fillcolor="#e8f7f4",color="#8fc7c1"]
+  {rank=same; export[label="Раннер GitHub\nSHA-256 → архив OCI"]; k3s[label="Yandex Cloud\nK3s / containerd"]; roll[label="RollingUpdate\nmaxSurge 1 · maxUnavailable 0"]}
+  k3s -> export [dir=back,label="SSH"]
+  roll -> k3s [dir=back,label="digest"]
+  probe[label="Ready + HTTP 200\nGET /api/v1/carpets"]
+  undo[label="Откат к сохранённой ревизии\nkubectl rollout undo",fillcolor="#fff0eb",color="#df9580"]
+  ok[label="Новая версия готова",fillcolor="#106b61",fontcolor=white]
+  {rank=same; undo; probe; ok}
+  roll -> probe
+  undo -> probe [dir=back,label="сбой",color="#be563b"]
+
+  probe -> ok [label="успех",color="#106b61"]
+ }
+ push -> stop -> roll [style=invis,weight=100]
+ reg -> export [label="образ по digest"]
+ subgraph cluster_app {
+  label="03    Работа магазина   ·   namespace carpetshop"; fontsize=15; labeljust=l; color="#c9c4e3"; style=rounded; margin=16
+  node [fillcolor="#f4f2fd",color="#c9c4e3"]
+  {rank=same; client[label="Клиент"]; ingress[label="NGINX на ВМ\nTraefik Ingress"]; gateway[label="API Gateway\nNGINX"]; services[label="identity · catalog · review\ncart · order"]}
+  client -> ingress -> gateway -> services
+  db[label="PostgreSQL\n5 баз данных · PVC"]; rabbit[label="RabbitMQ · PVC\norder.created → cart.order-events"]
+  {rank=same; db; rabbit}
+  services -> db [label="SQL"]
+  services -> rabbit [label="order → cart"]
+ }
+ probe -> client [style=invis,weight=80]
+ ok -> gateway [style=dashed,label="шлюз"]
+ ok -> services [style=dashed,label="микросервис"]
+}
