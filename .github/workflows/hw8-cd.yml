@@ -46,7 +46,7 @@ jobs:
           set -euo pipefail
           umask 077
           dir=$(mktemp -d)
-          trap 'rm -f "$dir/key" "$dir/hosts" "$dir/request" "$dir/image.tar"; rmdir "$dir"' EXIT
+          trap 'ssh -S "$dir/socket" -O exit "$LOGIN@$HOST" 2>/dev/null || true; rm -f "$dir/key" "$dir/hosts" "$dir/request" "$dir/image.tar" "$dir/socket"; rmdir "$dir"' EXIT
           printf '%s\n' "$KEY" | tr -d '\r' > "$dir/key"
           unset KEY
           echo 'hw8-node ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMI8LRLm0N3N7COjayCKpZJHylh/QofAUNJRVQ5DMmDT' > "$dir/hosts"
@@ -89,7 +89,7 @@ jobs:
           python3 export.py "$image" "$dir/image.tar"
           unset PULL_TOKEN
           imported=no
-          for attempt in {1..12}; do
+          for attempt in {1..50}; do
             transport=(-p 2222)
             if ((attempt % 4 != 0)); then
               echo "Attempt $attempt via existing SSH TLS tunnel"
@@ -98,7 +98,7 @@ jobs:
               echo "Attempt $attempt via SSH"
             fi
             rc=0
-            client=(ssh -T -i "$dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            client=(ssh -T -o ControlMaster=auto -o ControlPersist=30 -o ControlPath="$dir/socket" -i "$dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o HostKeyAlias=hw8-node -o UserKnownHostsFile="$dir/hosts" -o ConnectTimeout=7 \
               -o ServerAliveInterval=8 -o ServerAliveCountMax=3 "${transport[@]}" "$LOGIN@$HOST")
             if [[ $imported == no ]]; then
