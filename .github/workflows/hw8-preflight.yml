@@ -1,0 +1,51 @@
+name: HW8 K3s preflight
+on:
+  push:
+    branches: [hw8]
+    paths: ['.github/workflows/hw8-preflight.yml']
+permissions: {}
+jobs:
+  preflight:
+    if: github.repository == 'alirzw-mhjr/ITMO-ACS-Backend-2026-A'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify SSH, K3s and catalog without rollout
+        env:
+          HOST: ${{ secrets.SSH_HOST }}
+          LOGIN: ${{ secrets.SSH_USER }}
+          KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -f "$dir/key" "$dir/hosts"; rmdir "$dir"' EXIT
+          printf '%s\n' "$KEY" | tr -d '\r' > "$dir/key"
+          unset KEY
+          echo 'hw8-node ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMI8LRLm0N3N7COjayCKpZJHylh/QofAUNJRVQ5DMmDT' > "$dir/hosts"
+          for attempt in 1 2 3; do
+            rc=0
+            ssh -T -i "$dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o HostKeyAlias=hw8-node -o UserKnownHostsFile="$dir/hosts" -o ConnectTimeout=15 \
+              -o ServerAliveInterval=15 -p 2222 "$LOGIN@$HOST" 'bash -se' <<'REMOTE' || rc=$?
+          set -euo pipefail
+          k() { sudo -n kubectl -n carpetshop --request-timeout=20s "$@"; }
+          check() { curl -fsS --max-time 8 -o /dev/null -w 'Catalog HTTP %{http_code}\n' http://127.0.0.1/api/v1/carpets; }
+          state() { k get deployment catalog-service -o jsonpath='{.metadata.generation} {.spec.template.spec.containers[0].image} {.status.readyReplicas}'; }
+          check
+          k get deployment catalog-service
+          before=$(state)
+          echo "Before $before"
+          k set image deployment/catalog-service catalog-service=ghcr.io/alirzw-mhjr/carpetshop-catalog-service@undefined --dry-run=server -o jsonpath='{.spec.template.spec.containers[0].image}'
+          echo
+          after=$(state)
+          echo "After $after"
+          test "$before" = "$after"
+          check
+          echo K3S_PREFLIGHT_OK
+          REMOTE
+            if [ "$rc" = 0 ]; then exit 0; fi
+            if [ "$rc" != 255 ]; then exit "$rc"; fi
+            sleep 5
+          done
+          exit 1
