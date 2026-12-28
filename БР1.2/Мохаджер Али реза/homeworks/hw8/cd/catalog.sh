@@ -36,6 +36,18 @@ else
   k get cm schema-config -o jsonpath='{.data.create-data-source\.ts}' | grep -q 'synchronize: false'
 fi
 sudo -n k3s crictl inspecti "$old" >/dev/null
+# Normalize short index aliases created by older containerd imports.
+ctr(){ sudo -n k3s ctr -n k8s.io images "$@"; }
+aliases=$(sudo -n k3s crictl inspecti "$target" | python3 -c 'import json,sys;print("\n".join(json.load(sys.stdin)["status"]["repoDigests"]))')
+while read -r alias; do
+  if [[ $alias =~ ^docker\.io/library/import-[0-9-]+@sha256:[0-9a-f]{64}$ ]]; then
+    short=${alias#docker.io/library/}
+    if ! ctr ls -q | grep -Fx "$alias"; then
+      ctr ls | awk -v n="$short" -v d="${alias#*@}" '$1==n && $3==d{ok=1} END{exit !ok}'
+      ctr tag "$short" "$alias"
+    fi
+  fi
+done <<< "$aliases"
 echo "Verify imported digest $target"
 sudo -n k3s crictl inspecti "$target" | python3 -c 'import json,sys; assert sys.argv[1] in json.load(sys.stdin)["status"]["repoDigests"]' "$target"
 echo "BEFORE RollingUpdate maxUnavailable=0 maxSurge=1"
@@ -54,6 +66,7 @@ finish(){
   trap - EXIT
   set +e
   if ((rc!=0)) && [[ $(image) == "$target" ]]; then
+    k get events --field-selector type=Warning | tail -5
     echo "Recovery after failed check"
     rollback || echo RECOVERY_FAILED
   fi

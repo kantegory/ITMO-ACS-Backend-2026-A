@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory() as tmp:
     with ThreadPoolExecutor(4) as pool:
         list(pool.map(download, [manifest['config'], *manifest['layers']]))
     entry = dict(mediaType=manifest['mediaType'], digest=digest, size=len(raw),
-                 annotations={'io.containerd.image.name': image + '@' + digest})
+                 annotations={'io.containerd.image.name': image + ':sha256-' + digest[7:]})
     (root / 'index.json').write_text(json.dumps(dict(schemaVersion=2, manifests=[entry])))
     (root / 'oci-layout').write_text('{"imageLayoutVersion":"1.0.0"}')
     with tarfile.open(sys.argv[2], 'w') as archive:
