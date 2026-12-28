@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+exec 9>"$HOME/hw8/catalog.lock"
+flock -n 9 || exit 2
+target=$1
+mode=$2
+[[ $target =~ ^ghcr.io/alirzw-mhjr/carpetshop-catalog-service@sha256:[a-f0-9]{64}$ ]]
+d=deployment/catalog-service
+k(){ sudo -n kubectl -n carpetshop "$@"; }
+image(){ k get "$d" -o jsonpath='{.spec.template.spec.containers[0].image}'; }
+revision(){ k get "$d" -o jsonpath='{.metadata.annotations.deployment\.kubernetes\.io/revision}'; }
+url=http://127.0.0.1/api/v1/carpets
+health(){
+  curl --max-time 5 -fsS "$url" | python3 -c 'import json,sys; j=json.load(sys.stdin); assert isinstance(j["items"],list) and isinstance(j["total"],int);print("Catalog HTTP 200 total",j["total"])'
+}
+show(){
+  echo "Revision $(revision) image $(image)"
+  k get pods -l app=catalog-service -o wide
+}
+ready(){
+  k rollout status "$d" --timeout=120s || return 1
+  test "$(image)" = "$1" || return 1
+  show
+  health
+}
+k rollout status "$d" --timeout=45s
+old=$(image)
+rev=$(revision)
+test "$(k get "$d" -o jsonpath='{.spec.strategy.type} {.spec.strategy.rollingUpdate.maxUnavailable} {.spec.strategy.rollingUpdate.maxSurge} {.spec.template.spec.containers[0].imagePullPolicy}')" = 'RollingUpdate 0 1 IfNotPresent'
+k get cm schema-config -o jsonpath='{.data.create-data-source\.ts}' | grep -q 'synchronize: false'
+sudo -n k3s crictl inspecti "$old" >/dev/null
+if ! sudo -n k3s crictl inspecti "$target" >/dev/null 2>&1; then
+  for n in 1 2 3; do sudo -n timeout 80 k3s crictl pull "$target" && break; done
+fi
+sudo -n k3s crictl inspecti "$target" | python3 -c 'import json,sys; assert sys.argv[1] in json.load(sys.stdin)["status"]["repoDigests"]' "$target"
+echo "BEFORE RollingUpdate maxUnavailable=0 maxSurge=1"
+show
+health
+if [[ $old == "$target" ]]; then echo ALREADY_DEPLOYED; exit 0; fi
+test "$(k set image "$d" catalog-service="$target" --dry-run=server -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$target"
+rollback(){
+  echo "ROLLBACK to revision $rev"
+  k rollout undo "$d" --to-revision="$rev" || return 1
+  ready "$old" || return 1
+  echo ROLLBACK_OK
+}
+finish(){
+  rc=$?
+  trap - EXIT
+  set +e
+  if ((rc!=0)) && [[ $(image) == "$target" ]]; then
+    echo "Recovery after failed check"
+    rollback || echo RECOVERY_FAILED
+  fi
+  touch stop
+  wait "$monitor"
+  sort http.log | uniq -c
+  exit "$rc"
+}
+(
+ while [[ ! -f stop ]]; do
+   curl -s --max-time 4 -o /dev/null -w '%{http_code}\n' "$url" >> http.log || true
+   sleep 0.5
+ done
+) &
+monitor=$!
+trap finish EXIT
+update(){
+  echo "ROLLOUT $(date -u +%T)"
+  test "$(image)" = "$old"
+  k set image "$d" catalog-service="$target"
+  sleep 2
+  show
+  ready "$target"
+  echo ROLLOUT_OK
+}
+update
+if [[ $mode == drill ]]; then
+  rollback
+  rev=$(revision)
+  echo "REDEPLOY"
+  update
+fi
+k rollout history "$d"
+test -s http.log
+if grep -vx '200' http.log; then echo HTTP_FAILURE; exit 1; fi
+echo CATALOG_CD_OK

@@ -1,0 +1,94 @@
+name: HW8 Catalog CD
+on:
+  push:
+    branches: [hw8]
+    paths: ['БР1.2/Мохаджер Али реза/homeworks/hw8/cd/catalog.digest']
+  workflow_call:
+    secrets:
+      SSH_HOST:
+        required: true
+      SSH_USER:
+        required: true
+      SSH_PRIVATE_KEY:
+        required: true
+    inputs:
+      image:
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: hw8-catalog-k3s
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.repository == 'alirzw-mhjr/ITMO-ACS-Backend-2026-A' && github.ref == 'refs/heads/hw8'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Rolling update, API checks and rollback protection
+        working-directory: 'БР1.2/Мохаджер Али реза/homeworks/hw8/cd'
+        env:
+          INPUT_IMAGE: ${{ inputs.image }}
+          HOST: ${{ secrets.SSH_HOST }}
+          LOGIN: ${{ secrets.SSH_USER }}
+          KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -f "$dir/key" "$dir/hosts" "$dir/request"; rmdir "$dir"' EXIT
+          printf '%s\n' "$KEY" | tr -d '\r' > "$dir/key"
+          unset KEY
+          echo 'hw8-node ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMI8LRLm0N3N7COjayCKpZJHylh/QofAUNJRVQ5DMmDT' > "$dir/hosts"
+          mode=deploy
+          image=$INPUT_IMAGE
+          if [[ $GITHUB_WORKFLOW == "HW8 Catalog CD" && -z $image ]]; then
+            image=$(cat catalog.digest)
+            mode=drill
+          fi
+          [[ $image =~ ^ghcr.io/alirzw-mhjr/carpetshop-catalog-service@sha256:[a-f0-9]{64}$ ]]
+          bash -n catalog.sh
+          {
+            printf 'image=%s\nmode=%s\nid=%s\n' "$image" "$mode" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            echo "payload=$(base64 -w0 catalog.sh)"
+            cat <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          mkdir -p "$HOME/hw8"
+          cd "$HOME/hw8"
+          if mkdir "$id" 2>/dev/null; then
+            cd "$id"
+            echo "$payload" | base64 -d > catalog.sh
+            nohup bash -c 'bash catalog.sh "$1" "$2"; echo $? > result.tmp; mv result.tmp result' _ "$image" "$mode" </dev/null >deploy.log 2>&1 &
+          else
+            cd "$id"
+          fi
+          echo "Server log ~/hw8/$id/deploy.log"
+          for i in {1..250}; do
+            if test -f result; then cat deploy.log; exit "$(cat result)"; fi
+            sleep 3
+          done
+          tail -20 deploy.log
+          exit 1
+          REMOTE
+          } > "$dir/request"
+          for attempt in {1..12}; do
+            transport=(-p 2222)
+            if ((attempt % 2 == 0)); then
+              echo "Attempt $attempt via existing SSH TLS tunnel"
+              transport=(-p 443 -o 'ProxyCommand=openssl s_client -quiet -connect %h:%p 2>/dev/null')
+            else
+              echo "Attempt $attempt via SSH"
+            fi
+            rc=0
+            timeout 800 ssh -T -i "$dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o HostKeyAlias=hw8-node -o UserKnownHostsFile="$dir/hosts" -o ConnectTimeout=7 \
+              -o ServerAliveInterval=8 -o ServerAliveCountMax=3 "${transport[@]}" "$LOGIN@$HOST" 'bash -se' < "$dir/request" || rc=$?
+            if [ "$rc" != 255 ] && [ "$rc" != 124 ]; then exit "$rc"; fi
+            sleep 2
+          done
+          exit 1

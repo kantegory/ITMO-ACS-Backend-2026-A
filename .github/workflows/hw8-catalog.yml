@@ -4,12 +4,13 @@ on:
     branches: [hw8]
     paths:
       - 'БР1.2/Мохаджер Али реза/homeworks/hw8/app/**'
-      - '.github/workflows/hw8-catalog.yml'
 permissions:
   contents: read
   packages: write
 jobs:
   catalog:
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
     if: github.repository == 'alirzw-mhjr/ITMO-ACS-Backend-2026-A'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -34,6 +35,7 @@ jobs:
       - name: Unit and PostgreSQL integration tests
         run: node ci/test.mjs "$IMAGE:$GITHUB_SHA"
       - name: Publish and verify SHA tag
+        id: publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -43,3 +45,15 @@ jobs:
           docker buildx imagetools inspect "$IMAGE:$GITHUB_SHA"
           docker pull "$IMAGE:$GITHUB_SHA"
           docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "image=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
+  deploy:
+    needs: catalog
+    permissions:
+      contents: read
+    uses: ./.github/workflows/hw8-cd.yml
+    with:
+      image: ${{ needs.catalog.outputs.image }}
+    secrets:
+      SSH_HOST: ${{ secrets.SSH_HOST }}
+      SSH_USER: ${{ secrets.SSH_USER }}
+      SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
