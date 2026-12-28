@@ -46,7 +46,7 @@ jobs:
           set -euo pipefail
           umask 077
           dir=$(mktemp -d)
-          trap 'rm -f "$dir/key" "$dir/hosts" "$dir/request"; rmdir "$dir"' EXIT
+          trap 'rm -f "$dir/key" "$dir/hosts" "$dir/request" "$dir/image.tar"; rmdir "$dir"' EXIT
           printf '%s\n' "$KEY" | tr -d '\r' > "$dir/key"
           unset KEY
           echo 'hw8-node ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMI8LRLm0N3N7COjayCKpZJHylh/QofAUNJRVQ5DMmDT' > "$dir/hosts"
@@ -63,7 +63,7 @@ jobs:
           {
             printf 'image=%s\nmode=%s\nid=%s\n' "$image" "$mode" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$service"
             printf 'config=%s\n' "$config"
-            printf 'export PULL_TOKEN=%q\n' "$PULL_TOKEN"
+
             echo "payload=$(base64 -w0 catalog.sh)"
             cat <<'REMOTE'
           set -euo pipefail
@@ -86,18 +86,29 @@ jobs:
           exit 1
           REMOTE
           } > "$dir/request"
+          python3 export.py "$image" "$dir/image.tar"
+          unset PULL_TOKEN
+          imported=no
           for attempt in {1..12}; do
             transport=(-p 2222)
-            if ((attempt % 2 == 0)); then
+            if ((attempt % 4 != 0)); then
               echo "Attempt $attempt via existing SSH TLS tunnel"
               transport=(-p 443 -o 'ProxyCommand=openssl s_client -quiet -connect %h:%p 2>/dev/null')
             else
               echo "Attempt $attempt via SSH"
             fi
             rc=0
-            timeout 800 ssh -T -i "$dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            client=(ssh -T -i "$dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o HostKeyAlias=hw8-node -o UserKnownHostsFile="$dir/hosts" -o ConnectTimeout=7 \
-              -o ServerAliveInterval=8 -o ServerAliveCountMax=3 "${transport[@]}" "$LOGIN@$HOST" 'bash -se' < "$dir/request" || rc=$?
+              -o ServerAliveInterval=8 -o ServerAliveCountMax=3 "${transport[@]}" "$LOGIN@$HOST")
+            if [[ $imported == no ]]; then
+              if timeout 300 "${client[@]}" 'sudo -n k3s ctr -n k8s.io images import --digests -' < "$dir/image.tar"; then
+                imported=yes
+              else
+                continue
+              fi
+            fi
+            timeout 800 "${client[@]}" 'bash -se' < "$dir/request" || rc=$?
             if [ "$rc" != 255 ] && [ "$rc" != 124 ]; then exit "$rc"; fi
             sleep 2
           done

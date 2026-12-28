@@ -36,19 +36,7 @@ else
   k get cm schema-config -o jsonpath='{.data.create-data-source\.ts}' | grep -q 'synchronize: false'
 fi
 sudo -n k3s crictl inspecti "$old" >/dev/null
-if ! sudo -n k3s crictl inspecti "$target" >/dev/null 2>&1; then
-  if ! sudo -n timeout 80 k3s crictl pull "$target"; then
-    (
-      export DOCKER_CONFIG
-      DOCKER_CONFIG=$(mktemp -d /dev/shm/hw8.XXXXXXXX)
-      trap 'rm -f "$DOCKER_CONFIG/config.json"; rmdir "$DOCKER_CONFIG"' EXIT
-      printf '%s' "$PULL_TOKEN" | docker login ghcr.io -u alirzw-mhjr --password-stdin
-      docker pull "$target"
-      docker save "$target" | sudo -n k3s ctr -n k8s.io images import --digests --base-name "${target%@*}" -
-    )
-  fi
-fi
-unset PULL_TOKEN
+echo "Verify imported digest $target"
 sudo -n k3s crictl inspecti "$target" | python3 -c 'import json,sys; assert sys.argv[1] in json.load(sys.stdin)["status"]["repoDigests"]' "$target"
 echo "BEFORE RollingUpdate maxUnavailable=0 maxSurge=1"
 show
