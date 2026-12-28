@@ -4,8 +4,10 @@ exec 9>"$HOME/hw8/catalog.lock"
 flock -n 9 || exit 2
 target=$1
 mode=$2
-[[ $target =~ ^ghcr.io/alirzw-mhjr/carpetshop-catalog-service@sha256:[a-f0-9]{64}$ ]]
-d=deployment/catalog-service
+[[ $target =~ ^ghcr\.io/alirzw-mhjr/carpetshop-((identity|cart|order|review|catalog)-service|api-gateway)@sha256:[a-f0-9]{64}$ ]]
+service=${BASH_REMATCH[1]}
+d=deployment/$service
+config=$3
 k(){ sudo -n kubectl -n carpetshop "$@"; }
 image(){ k get "$d" -o jsonpath='{.spec.template.spec.containers[0].image}'; }
 revision(){ k get "$d" -o jsonpath='{.metadata.annotations.deployment\.kubernetes\.io/revision}'; }
@@ -15,7 +17,7 @@ health(){
 }
 show(){
   echo "Revision $(revision) image $(image)"
-  k get pods -l app=catalog-service -o wide
+  k get pods -l app="$service" -o wide
 }
 ready(){
   k rollout status "$d" --timeout=120s || return 1
@@ -27,17 +29,32 @@ k rollout status "$d" --timeout=45s
 old=$(image)
 rev=$(revision)
 test "$(k get "$d" -o jsonpath='{.spec.strategy.type} {.spec.strategy.rollingUpdate.maxUnavailable} {.spec.strategy.rollingUpdate.maxSurge} {.spec.template.spec.containers[0].imagePullPolicy}')" = 'RollingUpdate 0 1 IfNotPresent'
-k get cm schema-config -o jsonpath='{.data.create-data-source\.ts}' | grep -q 'synchronize: false'
+test "$(k get "$d" -o jsonpath='{.spec.template.spec.containers[0].readinessProbe.httpGet.path}')" = /health
+if [[ $service == api-gateway ]]; then
+  test "$(k get cm gateway-config -o jsonpath='{.data.default\.conf}' | sha256sum | cut -d' ' -f1)" = "$config"
+else
+  k get cm schema-config -o jsonpath='{.data.create-data-source\.ts}' | grep -q 'synchronize: false'
+fi
 sudo -n k3s crictl inspecti "$old" >/dev/null
 if ! sudo -n k3s crictl inspecti "$target" >/dev/null 2>&1; then
-  for n in 1 2 3; do sudo -n timeout 80 k3s crictl pull "$target" && break; done
+  if ! sudo -n timeout 80 k3s crictl pull "$target"; then
+    (
+      export DOCKER_CONFIG
+      DOCKER_CONFIG=$(mktemp -d /dev/shm/hw8.XXXXXXXX)
+      trap 'rm -f "$DOCKER_CONFIG/config.json"; rmdir "$DOCKER_CONFIG"' EXIT
+      printf '%s' "$PULL_TOKEN" | docker login ghcr.io -u alirzw-mhjr --password-stdin
+      docker pull "$target"
+      docker save "$target" | sudo -n k3s ctr -n k8s.io images import --digests --base-name "${target%@*}" -
+    )
+  fi
 fi
+unset PULL_TOKEN
 sudo -n k3s crictl inspecti "$target" | python3 -c 'import json,sys; assert sys.argv[1] in json.load(sys.stdin)["status"]["repoDigests"]' "$target"
 echo "BEFORE RollingUpdate maxUnavailable=0 maxSurge=1"
 show
 health
 if [[ $old == "$target" ]]; then echo ALREADY_DEPLOYED; exit 0; fi
-test "$(k set image "$d" catalog-service="$target" --dry-run=server -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$target"
+test "$(k set image "$d" "$service"="$target" --dry-run=server -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$target"
 rollback(){
   echo "ROLLBACK to revision $rev"
   k rollout undo "$d" --to-revision="$rev" || return 1
@@ -68,7 +85,7 @@ trap finish EXIT
 update(){
   echo "ROLLOUT $(date -u +%T)"
   test "$(image)" = "$old"
-  k set image "$d" catalog-service="$target"
+  k set image "$d" "$service"="$target"
   sleep 2
   show
   ready "$target"
@@ -84,4 +101,4 @@ fi
 k rollout history "$d"
 test -s http.log
 if grep -vx '200' http.log; then echo HTTP_FAILURE; exit 1; fi
-echo CATALOG_CD_OK
+echo "$service CD_OK"

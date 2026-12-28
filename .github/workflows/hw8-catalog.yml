@@ -1,58 +1,104 @@
-name: HW8 catalog CI and GHCR
+name: HW8 CarpetShop CI and GHCR
 on:
   push:
     branches: [hw8]
     paths:
+      - '.github/workflows/hw8-catalog.yml'
       - 'БР1.2/Мохаджер Али реза/homeworks/hw8/app/**'
 permissions:
   contents: read
   packages: write
 jobs:
-  catalog:
-    outputs:
-      image: ${{ steps.publish.outputs.image }}
+  changes:
     if: github.repository == 'alirzw-mhjr/ITMO-ACS-Backend-2026-A'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.diff.outputs.build }}
+      deploy: ${{ steps.diff.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        name: Detect changed services and test path rules
+        working-directory: 'БР1.2/Мохаджер Али реза/homeworks/hw8/app'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          docker compose -f compose.build.yaml config -q
+          for file in ci/*.mjs ci/*.cjs; do node --check "$file"; done
+          node ci/changes.mjs "$BEFORE"
+  publish:
+    needs: changes
+    if: needs.changes.outputs.build != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      images: ${{ steps.push.outputs.images }}
     defaults:
       run:
         working-directory: 'БР1.2/Мохаджер Али реза/homeworks/hw8/app'
     env:
-      IMAGE: ghcr.io/alirzw-mhjr/carpetshop-catalog-service
+      BUILD: ${{ needs.changes.outputs.build }}
+      DEPLOY: ${{ needs.changes.outputs.deploy }}
+      PREFIX: ghcr.io/alirzw-mhjr/carpetshop-
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Validate build configuration and CI scripts
+      - name: Build and test selected images
         run: |
-          docker compose -f compose.build.yaml config -q
-          for file in ci/*; do node --check "$file"; done
-      - name: Build catalog
-        run: |
-          docker build --provenance=false -f docker/Dockerfile.service --build-arg SERVICE=catalog-service \
-            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$IMAGE:$GITHUB_SHA" .
-      - name: Unit and PostgreSQL integration tests
-        run: node ci/test.mjs "$IMAGE:$GITHUB_SHA"
-      - name: Publish and verify SHA tag
-        id: publish
+          set -euo pipefail
+          for s in $(jq -r '.[]' <<< "$BUILD"); do
+            echo "::group::Build $s"
+            args=(-f docker/Dockerfile.service --build-arg "SERVICE=$s")
+            if [[ $s == api-gateway ]]; then args=(-f docker/Dockerfile.gateway); fi
+            img="$PREFIX$s:$GITHUB_SHA"
+            docker build --provenance=false "${args[@]}" \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$img" .
+            echo "::endgroup::"
+            if [[ $s == api-gateway ]]; then
+              docker run --rm --network none --add-host={identity,catalog,cart,order,review}-service:127.0.0.1 "$img" nginx -t
+            else
+              node ci/test.mjs "$img" "$s"
+            fi
+          done
+      - name: Publish and verify SHA tags and digests
+        id: push
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           trap 'docker logout ghcr.io' EXIT
-          docker push "$IMAGE:$GITHUB_SHA"
-          docker buildx imagetools inspect "$IMAGE:$GITHUB_SHA"
-          docker pull "$IMAGE:$GITHUB_SHA"
-          docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
-          echo "image=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
+          images='[]'
+          for s in $(jq -r '.[]' <<< "$BUILD"); do
+            img="$PREFIX$s:$GITHUB_SHA"
+            docker push "$img"
+            digest=$(docker buildx imagetools inspect "$img" | awk '$1=="Digest:"{print $2;exit}')
+            [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+            ref="$PREFIX$s@$digest"
+            docker pull "$ref"
+            test "$(docker inspect -f '{{.Id}}' "$img")" = "$(docker inspect -f '{{.Id}}' "$ref")"
+            echo "- $ref" >> "$GITHUB_STEP_SUMMARY"
+            if jq -e --arg s "$s" 'index($s)!=null' <<< "$DEPLOY"; then
+              images=$(jq -c --arg ref "$ref" '.+[$ref]' <<< "$images")
+            fi
+          done
+          echo "images=$images" >> "$GITHUB_OUTPUT"
   deploy:
-    needs: catalog
+    needs: publish
+    if: needs.publish.outputs.images != '[]'
     permissions:
       contents: read
+      packages: read
     uses: ./.github/workflows/hw8-cd.yml
     with:
-      image: ${{ needs.catalog.outputs.image }}
+      images: ${{ needs.publish.outputs.images }}
     secrets:
       SSH_HOST: ${{ secrets.SSH_HOST }}
       SSH_USER: ${{ secrets.SSH_USER }}

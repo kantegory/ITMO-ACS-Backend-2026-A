@@ -1,4 +1,4 @@
-name: HW8 Catalog CD
+name: HW8 CarpetShop CD
 on:
   push:
     branches: [hw8]
@@ -12,27 +12,33 @@ on:
       SSH_PRIVATE_KEY:
         required: true
     inputs:
-      image:
+      images:
         type: string
         required: true
 permissions:
   contents: read
+  packages: read
 concurrency:
   group: hw8-catalog-k3s
   cancel-in-progress: false
 jobs:
   deploy:
     if: github.repository == 'alirzw-mhjr/ITMO-ACS-Backend-2026-A' && github.ref == 'refs/heads/hw8'
+    strategy:
+      max-parallel: 1
+      matrix:
+        image: ${{ fromJSON(inputs.images || '["drill"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Rolling update, API checks and rollback protection
         working-directory: 'БР1.2/Мохаджер Али реза/homeworks/hw8/cd'
         env:
-          INPUT_IMAGE: ${{ inputs.image }}
+          INPUT_IMAGE: ${{ matrix.image }}
+          PULL_TOKEN: ${{ github.token }}
           HOST: ${{ secrets.SSH_HOST }}
           LOGIN: ${{ secrets.SSH_USER }}
           KEY: ${{ secrets.SSH_PRIVATE_KEY }}
@@ -46,14 +52,18 @@ jobs:
           echo 'hw8-node ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMI8LRLm0N3N7COjayCKpZJHylh/QofAUNJRVQ5DMmDT' > "$dir/hosts"
           mode=deploy
           image=$INPUT_IMAGE
-          if [[ $GITHUB_WORKFLOW == "HW8 Catalog CD" && -z $image ]]; then
+          if [[ $image == drill ]]; then
             image=$(cat catalog.digest)
             mode=drill
           fi
-          [[ $image =~ ^ghcr.io/alirzw-mhjr/carpetshop-catalog-service@sha256:[a-f0-9]{64}$ ]]
+          [[ $image =~ ^ghcr\.io/alirzw-mhjr/carpetshop-((identity|cart|order|review|catalog)-service|api-gateway)@sha256:[a-f0-9]{64}$ ]]
+          service=${BASH_REMATCH[1]}
+          config=$(sha256sum ../app/docker/nginx/default.conf | cut -d' ' -f1)
           bash -n catalog.sh
           {
-            printf 'image=%s\nmode=%s\nid=%s\n' "$image" "$mode" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            printf 'image=%s\nmode=%s\nid=%s\n' "$image" "$mode" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$service"
+            printf 'config=%s\n' "$config"
+            printf 'export PULL_TOKEN=%q\n' "$PULL_TOKEN"
             echo "payload=$(base64 -w0 catalog.sh)"
             cat <<'REMOTE'
           set -euo pipefail
@@ -63,7 +73,7 @@ jobs:
           if mkdir "$id" 2>/dev/null; then
             cd "$id"
             echo "$payload" | base64 -d > catalog.sh
-            nohup bash -c 'bash catalog.sh "$1" "$2"; echo $? > result.tmp; mv result.tmp result' _ "$image" "$mode" </dev/null >deploy.log 2>&1 &
+            nohup bash -c 'bash catalog.sh "$1" "$2" "$3"; echo $? > result.tmp; mv result.tmp result' _ "$image" "$mode" "$config" </dev/null >deploy.log 2>&1 &
           else
             cd "$id"
           fi
