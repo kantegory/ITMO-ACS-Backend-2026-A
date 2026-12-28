@@ -61,6 +61,42 @@ show
 health
 if [[ $old == "$target" ]]; then echo ALREADY_DEPLOYED; exit 0; fi
 test "$(k set image "$d" "$service"="$target" --dry-run=server -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$target"
+restore_selector(){
+  if [[ ${switched:-0} == 1 ]]; then
+    k patch svc api-gateway --type=merge -p '{"spec":{"selector":{"pod-template-hash":null}}}' || return 1
+    switched=0
+  fi
+}
+gateway_update(){
+  test "$(k get svc api-gateway -o jsonpath='{.spec.selector}')" = '{"app":"api-gateway"}'
+  test "$(k get "$d" -o jsonpath='{.spec.replicas}')" = 1
+  # Hold both pods until Traefik has drained the old endpoint.
+  hold=1
+  k patch "$d" --type=strategic -p "$(printf '{"spec":{"minReadySeconds":180,"template":{"spec":{"containers":[{"name":"api-gateway","image":"%s","lifecycle":{"preStop":{"exec":{"command":["/bin/sh","-c","sleep 15"]}}}}]}}}}' "$target")"
+  for i in {1..45}; do
+    hash=$(k get pods -l app=api-gateway -o json | python3 -c 'import sys,json
+for p in json.load(sys.stdin)["items"]:
+ if p["spec"]["containers"][0]["image"] == sys.argv[1] and not p["metadata"].get("deletionTimestamp") and any(c["type"]=="Ready" and c["status"]=="True" for c in p["status"].get("conditions",[])):
+  print(p["metadata"]["labels"]["pod-template-hash"])' "$target")
+    [[ -n $hash ]] && break
+    sleep 2
+  done
+  [[ $hash =~ ^[a-z0-9]+$ ]]
+  show
+  sleep 8
+  health
+  k wait --for=condition=Ready pod -l "app=api-gateway,pod-template-hash=$hash" --timeout=5s
+  switched=1
+  k patch svc api-gateway --type=merge -p "$(printf '{"spec":{"selector":{"pod-template-hash":"%s"}}}' "$hash")"
+  sleep 15
+  health
+  ! grep -vx 200 http.log || return 1
+  k patch "$d" --type=merge -p '{"spec":{"minReadySeconds":10}}'
+  hold=0
+  k rollout status "$d" --timeout=90s
+  restore_selector
+  sleep 8
+}
 rollback(){
   echo "ROLLBACK to revision $rev"
   k rollout undo "$d" --to-revision="$rev" || return 1
@@ -71,6 +107,8 @@ finish(){
   rc=$?
   trap - EXIT
   set +e
+  restore_selector || echo SELECTOR_RESTORE_FAILED
+  if [[ ${hold:-0} == 1 ]]; then k patch "$d" --type=merge -p '{"spec":{"minReadySeconds":10}}'; fi
   if ((rc!=0)) && [[ $(image) == "$target" ]]; then
     k get events --field-selector type=Warning | tail -5
     echo "Recovery after failed check"
@@ -92,7 +130,7 @@ trap finish EXIT
 update(){
   echo "ROLLOUT $(date -u +%T)"
   test "$(image)" = "$old"
-  k set image "$d" "$service"="$target"
+  if [[ $service == api-gateway ]]; then gateway_update; else k set image "$d" "$service"="$target"; fi
   sleep 2
   show
   ready "$target"
