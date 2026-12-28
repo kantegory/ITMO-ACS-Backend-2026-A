@@ -38,6 +38,12 @@ fi
 sudo -n k3s crictl inspecti "$old" >/dev/null
 # Normalize short index aliases created by older containerd imports.
 ctr(){ sudo -n k3s ctr -n k8s.io images "$@"; }
+tag="${target%@*}:sha256-${target##*:}"
+ctr ls | awk -v n="$tag" -v d="${target#*@}" '$1==n && $3==d{ok=1} END{exit !ok}'
+if ! ctr ls -q | grep -Fx "$target"; then
+  ctr tag "$tag" "$target"
+fi
+sleep 2
 aliases=$(sudo -n k3s crictl inspecti "$target" | python3 -c 'import json,sys;print("\n".join(json.load(sys.stdin)["status"]["repoDigests"]))')
 while read -r alias; do
   if [[ $alias =~ ^docker\.io/library/import-[0-9-]+@sha256:[0-9a-f]{64}$ ]]; then
