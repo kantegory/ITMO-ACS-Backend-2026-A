@@ -8,8 +8,6 @@ on:
 permissions:
   contents: read
   packages: write
-env:
-  GATE_TEST: ${{ startsWith(github.event.head_commit.message, 'test(hw8-gate):') }}
 jobs:
   changes:
     if: github.repository == 'alirzw-mhjr/ITMO-ACS-Backend-2026-A'
@@ -17,6 +15,7 @@ jobs:
     permissions:
       contents: read
     outputs:
+      validate_only: ${{ steps.diff.outputs.validate_only }}
       build: ${{ steps.diff.outputs.build }}
       deploy: ${{ steps.diff.outputs.deploy }}
     steps:
@@ -32,11 +31,10 @@ jobs:
         run: |
           docker compose -f compose.build.yaml config -q
           for file in ci/*.mjs ci/*.cjs; do node --check "$file"; done
-          if [[ $GATE_TEST == true ]]; then
-            echo 'build=["identity-service"]' >> "$GITHUB_OUTPUT"
-            echo 'deploy=[]' >> "$GITHUB_OUTPUT"
-          else
-            node ci/changes.mjs "$BEFORE"
+          node ci/changes.mjs "$BEFORE"
+          if [[ "$BEFORE" != 0000000000000000000000000000000000000000 ]] && git diff --quiet "$BEFORE" HEAD -- .; then
+            echo 'Workflow-only change: validate images without publishing'
+            echo 'validate_only=true' >> "$GITHUB_OUTPUT"
           fi
   publish:
     needs: changes
@@ -75,7 +73,7 @@ jobs:
             fi
           done
       - name: Publish and verify SHA tags and digests
-        if: env.GATE_TEST != 'true'
+        if: needs.changes.outputs.validate_only != 'true'
         id: push
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -100,7 +98,7 @@ jobs:
           echo "images=$images" >> "$GITHUB_OUTPUT"
   deploy:
     needs: publish
-    if: needs.publish.outputs.images != '[]'
+    if: needs.publish.result == 'success' && startsWith(needs.publish.outputs.images, '["ghcr.io/alirzw-mhjr/carpetshop-')
     permissions:
       contents: read
       packages: read
