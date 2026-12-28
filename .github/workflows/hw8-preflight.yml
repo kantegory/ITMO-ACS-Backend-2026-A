@@ -23,11 +23,18 @@ jobs:
           printf '%s\n' "$KEY" | tr -d '\r' > "$dir/key"
           unset KEY
           echo 'hw8-node ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMI8LRLm0N3N7COjayCKpZJHylh/QofAUNJRVQ5DMmDT' > "$dir/hosts"
-          for attempt in 1 2 3; do
+          for attempt in {1..12}; do
+            transport=(-p 2222)
+            if ((attempt % 2 == 0)); then
+              echo "Attempt $attempt via existing SSH TLS tunnel"
+              transport=(-p 443 -o 'ProxyCommand=openssl s_client -quiet -connect %h:%p 2>/dev/null')
+            else
+              echo "Attempt $attempt via SSH"
+            fi
             rc=0
-            ssh -T -i "$dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-              -o HostKeyAlias=hw8-node -o UserKnownHostsFile="$dir/hosts" -o ConnectTimeout=15 \
-              -o ServerAliveInterval=15 -p 2222 "$LOGIN@$HOST" 'bash -se' <<'REMOTE' || rc=$?
+            timeout 25 ssh -T -i "$dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o HostKeyAlias=hw8-node -o UserKnownHostsFile="$dir/hosts" -o ConnectTimeout=7 \
+              -o ServerAliveInterval=15 "${transport[@]}" "$LOGIN@$HOST" 'bash -se' <<'REMOTE' || rc=$?
           set -euo pipefail
           k() { sudo -n kubectl -n carpetshop --request-timeout=20s "$@"; }
           check() { curl -fsS --max-time 8 -o /dev/null -w 'Catalog HTTP %{http_code}\n' http://127.0.0.1/api/v1/carpets; }
@@ -45,7 +52,7 @@ jobs:
           echo K3S_PREFLIGHT_OK
           REMOTE
             if [ "$rc" = 0 ]; then exit 0; fi
-            if [ "$rc" != 255 ]; then exit "$rc"; fi
-            sleep 5
+            if [ "$rc" != 255 ] && [ "$rc" != 124 ]; then exit "$rc"; fi
+            sleep 2
           done
           exit 1
