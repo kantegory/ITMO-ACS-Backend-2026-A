@@ -1,6 +1,7 @@
 import {
     Body,
     Delete,
+    OnUndefined,
     Get,
     NotFoundError,
     Param,
@@ -48,6 +49,7 @@ class AdminController extends BaseController {
         return user;
     }
 
+    @OnUndefined(204)
     @Delete('/users/:id')
     @UseBefore(authMiddleware, requireAdmin)
     async deleteUser(@Param('id') id: number) {

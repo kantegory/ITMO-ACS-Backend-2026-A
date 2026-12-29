@@ -1,4 +1,4 @@
-import { BadRequestError, Body, Delete, Get, Param, Patch, Post, UseBefore } from 'routing-controllers';
+import { BadRequestError, NotFoundError, Body, Delete, OnUndefined, Get, Param, Patch, Post, UseBefore } from 'routing-controllers';
 import { IsBoolean, IsOptional, IsString } from 'class-validator';
 import { Type } from 'class-transformer';
 
@@ -63,11 +63,12 @@ export default class CategoriesController extends BaseController {
         return await this.repository.save(category);
     }
 
+    @OnUndefined(204)
     @Delete('/:id')
     @UseBefore(authMiddleware, requireAdmin)
     async remove(@Param('id') id: number) {
         const category = await this.repository.findOneBy({ id });
-        if (!category) throw new BadRequestError('Category not found');
+        if (!category) throw new NotFoundError('Category not found');
         await this.repository.remove(category);
     }
 }

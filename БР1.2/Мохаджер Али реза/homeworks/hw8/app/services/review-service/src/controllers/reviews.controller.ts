@@ -1,6 +1,7 @@
 import {
     Body,
     Delete,
+    OnUndefined,
     Get,
     NotFoundError,
     Param,
@@ -132,6 +133,7 @@ export default class ReviewsController extends BaseController {
         return { ...saved, user: await getUser(saved.user_id), carpet: { id: carpetId } };
     }
 
+    @OnUndefined(204)
     @Delete('/:carpet_id/reviews/:review_id')
     @UseBefore(authMiddleware)
     async remove(

@@ -1,4 +1,4 @@
-import { Delete, Get, NotFoundError, Param, UseBefore } from 'routing-controllers';
+import { Delete, OnUndefined, Get, NotFoundError, Param, UseBefore } from 'routing-controllers';
 import { JsonController } from 'routing-controllers';
 
 import dataSource from '../config/data-source';
@@ -30,6 +30,7 @@ class InternalController {
         };
     }
 
+    @OnUndefined(204)
     @Delete('/carts/by-user/:userId')
     @UseBefore(serviceKey)
     async clearByUser(@Param('userId') userId: number) {

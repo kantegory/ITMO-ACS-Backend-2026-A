@@ -2,6 +2,7 @@ import {
     BadRequestError,
     Body,
     Delete,
+    OnUndefined,
     Get,
     NotFoundError,
     Param,
@@ -220,6 +221,7 @@ export default class CarpetsController extends BaseController {
         return await carpetRepo.save(carpet);
     }
 
+    @OnUndefined(204)
     @Delete('/:id')
     @UseBefore(authMiddleware, requireAdmin)
     async remove(@Param('id') id: number) {

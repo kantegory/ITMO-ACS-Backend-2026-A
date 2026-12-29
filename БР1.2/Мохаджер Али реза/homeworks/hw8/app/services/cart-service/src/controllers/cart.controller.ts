@@ -2,6 +2,7 @@ import {
     BadRequestError,
     Body,
     Delete,
+    OnUndefined,
     Get,
     NotFoundError,
     Param,
@@ -158,6 +159,7 @@ export default class CartController extends BaseController {
         return await buildCartRead(request.user.id);
     }
 
+    @OnUndefined(204)
     @Delete('/clear')
     @UseBefore(authMiddleware)
     async clear(@Req() request: RequestWithUser) {

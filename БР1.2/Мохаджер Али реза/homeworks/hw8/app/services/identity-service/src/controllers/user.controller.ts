@@ -1,4 +1,4 @@
-import { Body, Delete, Get, Patch, Req, UseBefore } from 'routing-controllers';
+import { Body, NotFoundError, Delete, OnUndefined, Get, Patch, Req, UseBefore } from 'routing-controllers';
 import { IsOptional, IsString, MinLength } from 'class-validator';
 import { Type } from 'class-transformer';
 
@@ -47,11 +47,12 @@ class UserController extends BaseController {
         return await this.repository.save(me);
     }
 
+    @OnUndefined(204)
     @Delete('/me')
     @UseBefore(authMiddleware)
     async deleteMe(@Req() request: RequestWithUser) {
         const me = await this.repository.findOneBy({ id: request.user.id });
-        if (!me) return;
+        if (!me) throw new NotFoundError('User not found');
         await this.repository.remove(me);
     }
 }

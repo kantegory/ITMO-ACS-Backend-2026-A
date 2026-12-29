@@ -1,6 +1,7 @@
 import {
     Body,
     Delete,
+    OnUndefined,
     Get,
     NotFoundError,
     Param,
@@ -61,6 +62,7 @@ export default class CarpetImagesController extends BaseController {
         return await imageRepo.save(image);
     }
 
+    @OnUndefined(204)
     @Delete('/:carpet_id/images/:image_id')
     @UseBefore(authMiddleware, requireAdmin)
     async remove(@Param('carpet_id') carpet_id: number, @Param('image_id') image_id: number) {
