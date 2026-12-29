@@ -159,6 +159,7 @@ export default class CartController extends BaseController {
         return await buildCartRead(request.user.id);
     }
 
+    // Without an explicit status, routing-controllers maps void to 404.
     @OnUndefined(204)
     @Delete('/clear')
     @UseBefore(authMiddleware)

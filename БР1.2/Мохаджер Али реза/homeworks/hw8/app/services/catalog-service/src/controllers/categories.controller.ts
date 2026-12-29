@@ -63,6 +63,7 @@ export default class CategoriesController extends BaseController {
         return await this.repository.save(category);
     }
 
+    // Without an explicit status, routing-controllers maps void to 404.
     @OnUndefined(204)
     @Delete('/:id')
     @UseBefore(authMiddleware, requireAdmin)

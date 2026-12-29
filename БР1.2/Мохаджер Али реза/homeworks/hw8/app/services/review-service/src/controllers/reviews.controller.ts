@@ -133,6 +133,7 @@ export default class ReviewsController extends BaseController {
         return { ...saved, user: await getUser(saved.user_id), carpet: { id: carpetId } };
     }
 
+    // Without an explicit status, routing-controllers maps void to 404.
     @OnUndefined(204)
     @Delete('/:carpet_id/reviews/:review_id')
     @UseBefore(authMiddleware)

@@ -49,6 +49,7 @@ class AdminController extends BaseController {
         return user;
     }
 
+    // Without an explicit status, routing-controllers maps void to 404.
     @OnUndefined(204)
     @Delete('/users/:id')
     @UseBefore(authMiddleware, requireAdmin)
