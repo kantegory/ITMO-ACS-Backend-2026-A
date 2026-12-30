@@ -1,0 +1,34 @@
+@startuml
+!include <C4/C4_Container>
+title CarpetShop  |  Архитектура микросервисов • C4 Container
+skinparam shadowing false
+skinparam nodesep 48
+skinparam ranksep 60
+Person(user,"Покупатель","Работает с магазином")
+System_Ext(proxy,"NGINX и Traefik","Маршрутизация запросов к API")
+System_Boundary(app,"CarpetShop • K3s / carpetshop") {
+Container(gw,"api-gateway","NGINX • 80","Направляет запросы к сервисам")
+Container(identitySvc,"identity-service","Node.js • Express • 3001","Учётные записи и вход")
+Container(catalogSvc,"catalog-service","Node.js • Express • 3002","Категории и карточки ковров")
+Container(cartSvc,"cart-service","Node.js • Express • 3003","Состав корзины")
+Container(orderSvc,"order-service","Node.js • Express • 3004","Оформление заказов")
+Container(reviewSvc,"review-service","Node.js • Express • 3005","Отзывы и оценки")
+ContainerDb(pg,"PostgreSQL","StatefulSet • PVC","Отдельная база для каждого сервиса")
+ContainerQueue(mq,"RabbitMQ","StatefulSet • PVC","Обменник carpetshop.events")
+}
+Rel_R(user,proxy,"Вызывает API","HTTP")
+Rel_R(proxy,gw,"Проксирует","HTTP /api/v1")
+Rel_D(gw,identitySvc,"Передаёт запрос","HTTP / JSON")
+Rel_D(gw,catalogSvc,"Передаёт запрос","HTTP / JSON")
+Rel_D(gw,cartSvc,"Передаёт запрос","HTTP / JSON")
+Rel_D(gw,orderSvc,"Передаёт запрос","HTTP / JSON")
+Rel_D(gw,reviewSvc,"Передаёт запрос","HTTP / JSON")
+Rel_D(identitySvc,pg,"Читает и пишет","SQL / TCP")
+Rel_D(catalogSvc,pg,"Читает и пишет","SQL / TCP")
+Rel_D(cartSvc,pg,"Читает и пишет","SQL / TCP")
+Rel_D(orderSvc,pg,"Читает и пишет","SQL / TCP")
+Rel_D(reviewSvc,pg,"Читает и пишет","SQL / TCP")
+Rel_D(orderSvc,mq,"Публикует order.created","AMQP")
+Rel_U(mq,cartSvc,"Доставляет событие","AMQP / cart.order-events")
+footer Внутренние REST-вызовы   •   cart → catalog   |   order → cart, catalog   |   catalog ↔ review   |   review → identity, order
+@enduml

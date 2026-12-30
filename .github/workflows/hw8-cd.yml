@@ -1,0 +1,115 @@
+name: HW8 CarpetShop CD
+on:
+  push:
+    branches: [hw8]
+    paths: ['БР1.2/Мохаджер Али реза/homeworks/hw8/cd/catalog.digest']
+  workflow_call:
+    secrets:
+      SSH_HOST:
+        required: true
+      SSH_USER:
+        required: true
+      SSH_PRIVATE_KEY:
+        required: true
+    inputs:
+      images:
+        type: string
+        required: true
+permissions:
+  contents: read
+  packages: read
+concurrency:
+  group: hw8-catalog-k3s
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.repository == 'alirzw-mhjr/ITMO-ACS-Backend-2026-A' && github.ref == 'refs/heads/hw8'
+    strategy:
+      max-parallel: 1
+      matrix:
+        image: ${{ fromJSON(inputs.images || '["drill"]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Rolling update, API checks and rollback protection
+        working-directory: 'БР1.2/Мохаджер Али реза/homeworks/hw8/cd'
+        env:
+          INPUT_IMAGE: ${{ matrix.image }}
+          PULL_TOKEN: ${{ github.token }}
+          HOST: ${{ secrets.SSH_HOST }}
+          LOGIN: ${{ secrets.SSH_USER }}
+          KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir=$(mktemp -d)
+          trap 'ssh -S "$dir/socket" -O exit "$LOGIN@$HOST" 2>/dev/null || true; rm -f "$dir/key" "$dir/hosts" "$dir/request" "$dir/image.tar" "$dir/socket"; rmdir "$dir"' EXIT
+          printf '%s\n' "$KEY" | tr -d '\r' > "$dir/key"
+          unset KEY
+          echo 'hw8-node ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMI8LRLm0N3N7COjayCKpZJHylh/QofAUNJRVQ5DMmDT' > "$dir/hosts"
+          mode=deploy
+          image=$INPUT_IMAGE
+          if [[ $image == drill ]]; then
+            image=$(cat catalog.digest)
+            mode=drill
+          fi
+          [[ $image =~ ^ghcr\.io/alirzw-mhjr/carpetshop-((identity|cart|order|review|catalog)-service|api-gateway)@sha256:[a-f0-9]{64}$ ]]
+          service=${BASH_REMATCH[1]}
+          config=$(sha256sum ../app/docker/nginx/default.conf | cut -d' ' -f1)
+          bash -n catalog.sh
+          {
+            printf 'image=%s\nmode=%s\nid=%s\n' "$image" "$mode" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$service"
+            printf 'config=%s\n' "$config"
+
+            echo "payload=$(base64 -w0 catalog.sh)"
+            cat <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          mkdir -p "$HOME/hw8"
+          cd "$HOME/hw8"
+          if mkdir "$id" 2>/dev/null; then
+            cd "$id"
+            echo "$payload" | base64 -d > catalog.sh
+            nohup bash -c 'bash catalog.sh "$1" "$2" "$3"; echo $? > result.tmp; mv result.tmp result' _ "$image" "$mode" "$config" </dev/null >deploy.log 2>&1 &
+          else
+            cd "$id"
+          fi
+          echo "Server log ~/hw8/$id/deploy.log"
+          for i in {1..250}; do
+            if test -f result; then cat deploy.log; exit "$(cat result)"; fi
+            sleep 3
+          done
+          tail -20 deploy.log
+          exit 1
+          REMOTE
+          } > "$dir/request"
+          python3 export.py "$image" "$dir/image.tar"
+          unset PULL_TOKEN
+          imported=no
+          for attempt in {1..50}; do
+            transport=(-p 2222)
+            if ((attempt % 4 != 0)); then
+              echo "Attempt $attempt via existing SSH TLS tunnel"
+              transport=(-p 443 -o 'ProxyCommand=openssl s_client -quiet -connect %h:%p 2>/dev/null')
+            else
+              echo "Attempt $attempt via SSH"
+            fi
+            rc=0
+            client=(ssh -T -o ControlMaster=auto -o ControlPersist=30 -o ControlPath="$dir/socket" -i "$dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o HostKeyAlias=hw8-node -o UserKnownHostsFile="$dir/hosts" -o ConnectTimeout=7 \
+              -o ServerAliveInterval=8 -o ServerAliveCountMax=3 "${transport[@]}" "$LOGIN@$HOST")
+            if [[ $imported == no ]]; then
+              if timeout 300 "${client[@]}" 'sudo -n k3s ctr -n k8s.io images import --local -' < "$dir/image.tar"; then
+                imported=yes
+              else
+                continue
+              fi
+            fi
+            timeout 800 "${client[@]}" 'bash -se' < "$dir/request" || rc=$?
+            if [ "$rc" != 255 ] && [ "$rc" != 124 ]; then exit "$rc"; fi
+            sleep 2
+          done
+          exit 1
