@@ -1,0 +1,27 @@
+@startuml
+!include <C4/C4_Container>
+title CarpetShop  |  Архитектура CI/CD  •  C4 Container
+skinparam shadowing false
+skinparam nodesep 42
+skinparam ranksep 48
+Person(dev,"Разработчик","Меняет код сервисов")
+System_Ext(repo,"GitHub","Исходный код и workflow")
+System_Ext(reg,"GHCR","Образы с тегом SHA коммита")
+System_Boundary(delivery,"CarpetShop • Система доставки") {
+Container(ci,"CI • Сборка и тесты","GitHub Actions, Docker","Выбирает сервисы по git diff. При ошибке тестов блокирует публикацию.")
+Container(cd,"CD • Подготовка выпуска","GitHub Actions, Python","Проверяет SHA-256 слоёв и формирует архив OCI.")
+Container(agent,"Сценарий развёртывания","Bash, kubectl • Yandex Cloud","Обновляет сервисы по одному. При сбое возвращает предыдущую ревизию.")
+}
+System_Ext(rt,"containerd","Хранит образы на узле K3s")
+System_Ext(k,"Kubernetes API • K3s","RollingUpdate с maxSurge = 1 и maxUnavailable = 0")
+System_Ext(shop,"CarpetShop API","API Gateway и пять микросервисов")
+Rel_R(dev,repo,"Отправляет код","git push • hw8")
+Rel_D(repo,ci,"Запускает workflow","push")
+Rel_R(ci,reg,"Публикует образы","HTTPS")
+Rel_D(ci,cd,"Передаёт список digest","JSON")
+Rel_U(cd,reg,"Читает образ по digest","HTTPS")
+Rel_D(cd,agent,"Передаёт архив и скрипт","SSH")
+Rel_L(agent,rt,"Импортирует OCI","k3s ctr")
+Rel_D(agent,k,"Запускает rollout или откат","kubectl • HTTPS")
+Rel_R(agent,shop,"Проверяет каталог","HTTP GET /api/v1/carpets")
+@enduml

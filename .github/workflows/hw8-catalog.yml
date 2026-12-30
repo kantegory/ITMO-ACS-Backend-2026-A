@@ -1,0 +1,113 @@
+name: HW8 CarpetShop CI and GHCR
+on:
+  push:
+    branches: [hw8]
+    paths:
+      - '.github/workflows/hw8-catalog.yml'
+      - 'БР1.2/Мохаджер Али реза/homeworks/hw8/app/**'
+permissions:
+  contents: read
+  packages: write
+jobs:
+  changes:
+    if: github.repository == 'alirzw-mhjr/ITMO-ACS-Backend-2026-A'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      validate_only: ${{ steps.diff.outputs.validate_only }}
+      build: ${{ steps.diff.outputs.build }}
+      deploy: ${{ steps.diff.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        name: Detect services for build and deployment and test path rules
+        working-directory: 'БР1.2/Мохаджер Али реза/homeworks/hw8/app'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          docker compose -f compose.build.yaml config -q
+          for file in ci/*.mjs ci/*.cjs; do node --check "$file"; done
+          if [[ "$BEFORE" != 0000000000000000000000000000000000000000 ]] && git diff --quiet "$BEFORE" HEAD -- .; then
+            echo 'Workflow-only change: validate images without publishing'
+            node ci/changes.mjs
+            echo 'validate_only=true' >> "$GITHUB_OUTPUT"
+          else
+            node ci/changes.mjs "$BEFORE"
+          fi
+  publish:
+    needs: changes
+    if: needs.changes.outputs.build != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      images: ${{ steps.push.outputs.images }}
+    defaults:
+      run:
+        working-directory: 'БР1.2/Мохаджер Али реза/homeworks/hw8/app'
+    env:
+      BUILD: ${{ needs.changes.outputs.build }}
+      DEPLOY: ${{ needs.changes.outputs.deploy }}
+      PREFIX: ghcr.io/alirzw-mhjr/carpetshop-
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build and test selected images
+        run: |
+          set -euo pipefail
+          for s in $(jq -r '.[]' <<< "$BUILD"); do
+            echo "::group::Build $s"
+            args=(-f docker/Dockerfile.service --build-arg "SERVICE=$s")
+            if [[ $s == api-gateway ]]; then args=(-f docker/Dockerfile.gateway); fi
+            img="$PREFIX$s:$GITHUB_SHA"
+            docker build --provenance=false "${args[@]}" \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$img" .
+            echo "::endgroup::"
+            if [[ $s == api-gateway ]]; then
+              docker run --rm --network none --add-host={identity,catalog,cart,order,review}-service:127.0.0.1 "$img" nginx -t
+            else
+              node ci/test.mjs "$img" "$s"
+            fi
+          done
+      - name: Publish and verify SHA tags and digests
+        if: needs.changes.outputs.validate_only != 'true'
+        id: push
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          images='[]'
+          for s in $(jq -r '.[]' <<< "$BUILD"); do
+            img="$PREFIX$s:$GITHUB_SHA"
+            docker push "$img"
+            digest=$(docker buildx imagetools inspect "$img" | awk '$1=="Digest:"{print $2;exit}')
+            [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+            ref="$PREFIX$s@$digest"
+            docker pull "$ref"
+            test "$(docker inspect -f '{{.Id}}' "$img")" = "$(docker inspect -f '{{.Id}}' "$ref")"
+            echo "- $ref" >> "$GITHUB_STEP_SUMMARY"
+            if jq -e --arg s "$s" 'index($s)!=null' <<< "$DEPLOY"; then
+              images=$(jq -c --arg ref "$ref" '.+[$ref]' <<< "$images")
+            fi
+          done
+          echo "images=$images" >> "$GITHUB_OUTPUT"
+  deploy:
+    needs: publish
+    if: needs.publish.result == 'success' && startsWith(needs.publish.outputs.images, '["ghcr.io/alirzw-mhjr/carpetshop-')
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/hw8-cd.yml
+    with:
+      images: ${{ needs.publish.outputs.images }}
+    secrets:
+      SSH_HOST: ${{ secrets.SSH_HOST }}
+      SSH_USER: ${{ secrets.SSH_USER }}
+      SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}

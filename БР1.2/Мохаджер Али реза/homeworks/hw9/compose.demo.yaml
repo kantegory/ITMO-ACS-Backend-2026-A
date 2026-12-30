@@ -1,0 +1,115 @@
+name: carpetshop-hw9-demo
+x-env: &env
+  DB_HOST: pg
+  DB_PORT: "5432"
+  DB_USER: postgres
+  DB_PASSWORD: ${DEMO_DB}
+  SERVICE_KEY: ${DEMO_KEY}
+  JWT_SECRET_KEY: ${DEMO_JWT}
+  RABBITMQ_URL: amqp://demo:${DEMO_MQ}@broker:5672
+  IDENTITY_SERVICE_URL: http://identity-service:3001
+  CATALOG_SERVICE_URL: http://catalog-service:3002
+  CART_SERVICE_URL: http://cart-service:3003
+  ORDER_SERVICE_URL: http://order-service:3004
+  REVIEW_SERVICE_URL: http://review-service:3005
+services:
+  pg:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: ${DEMO_DB}
+    tmpfs: [/var/lib/postgresql/data]
+    volumes:
+      - ./demo.sql:/docker-entrypoint-initdb.d/demo.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      retries: 40
+  broker:
+    image: rabbitmq:3.13-management
+    environment:
+      RABBITMQ_DEFAULT_USER: demo
+      RABBITMQ_DEFAULT_PASS: ${DEMO_MQ}
+  identity-service:
+    image: carpetshop/identity-service:hw8
+    environment:
+      <<: *env
+      DB_NAME: identity_db
+    volumes:
+      - ../hw8/app/services/identity-service/src:/app/services/identity-service/src:ro
+    depends_on:
+      pg: {condition: service_healthy}
+      broker: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 10s
+      retries: 12
+  catalog-service:
+    image: carpetshop/catalog-service:hw8
+    environment:
+      <<: *env
+      DB_NAME: catalog_db
+    volumes:
+      - ../hw8/app/services/catalog-service/src:/app/services/catalog-service/src:ro
+    depends_on:
+      pg: {condition: service_healthy}
+      broker: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3002/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 10s
+      retries: 12
+  cart-service:
+    image: carpetshop/cart-service:hw8
+    environment:
+      <<: *env
+      DB_NAME: cart_db
+    volumes:
+      - ../hw8/app/services/cart-service/src:/app/services/cart-service/src:ro
+    depends_on:
+      pg: {condition: service_healthy}
+      broker: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3003/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 10s
+      retries: 12
+  order-service:
+    image: carpetshop/order-service:hw8
+    environment:
+      <<: *env
+      DB_NAME: order_db
+    volumes:
+      - ../hw8/app/services/order-service/src:/app/services/order-service/src:ro
+    depends_on:
+      pg: {condition: service_healthy}
+      broker: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3004/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 10s
+      retries: 12
+  review-service:
+    image: carpetshop/review-service:hw8
+    environment:
+      <<: *env
+      DB_NAME: review_db
+    volumes:
+      - ../hw8/app/services/review-service/src:/app/services/review-service/src:ro
+    depends_on:
+      pg: {condition: service_healthy}
+      broker: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3005/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 10s
+      retries: 12
+  gateway:
+    image: carpetshop/api-gateway:hw8
+    depends_on: [identity-service, catalog-service, cart-service, order-service, review-service]
+  docs:
+    image: nginx:1.27-alpine
+    depends_on: [gateway]
+    ports: ["127.0.0.1:18919:80"]
+    volumes:
+      - ./site:/usr/share/nginx/html:ro
+      - ./demo.conf:/etc/nginx/conf.d/default.conf:ro
+    networks: [default, web]
+networks:
+  default: {internal: true}
+  web: {}
