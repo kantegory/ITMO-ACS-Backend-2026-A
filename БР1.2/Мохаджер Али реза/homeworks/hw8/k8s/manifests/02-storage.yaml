@@ -1,0 +1,138 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+  namespace: carpetshop
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: db
+  template:
+    metadata:
+      labels:
+        app: db
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+      - name: db
+        image: docker.io/lr7/db:lab7
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 5432
+        startupProbe:
+          tcpSocket: &id001
+            port: 5432
+          periodSeconds: 5
+          failureThreshold: 48
+        livenessProbe:
+          tcpSocket: *id001
+          periodSeconds: 15
+          failureThreshold: 5
+        readinessProbe:
+          exec:
+            command:
+            - pg_isready
+            - -U
+            - postgres
+          periodSeconds: 5
+        resources:
+          requests:
+            cpu: 200m
+            memory: 320Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        volumeMounts:
+        - name: data
+          mountPath: /var/lib/postgresql/data
+        env:
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: db-auth
+              key: POSTGRES_PASSWORD
+        - name: PGDATA
+          value: /var/lib/postgresql/data/pgdata
+  serviceName: db
+  volumeClaimTemplates:
+  - metadata:
+      name: data
+    spec:
+      storageClassName: local-path
+      accessModes:
+      - ReadWriteOnce
+      resources:
+        requests:
+          storage: 4Gi
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rabbitmq
+  namespace: carpetshop
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rabbitmq
+  template:
+    metadata:
+      labels:
+        app: rabbitmq
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+      - name: rabbitmq
+        image: docker.io/lr7/rabbitmq:lab7
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 5672
+        startupProbe:
+          tcpSocket: &id001
+            port: 5672
+          periodSeconds: 5
+          failureThreshold: 48
+        livenessProbe:
+          tcpSocket: *id001
+          periodSeconds: 15
+          failureThreshold: 5
+        readinessProbe:
+          tcpSocket: *id001
+          periodSeconds: 5
+        resources:
+          requests:
+            cpu: 150m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 448Mi
+        volumeMounts:
+        - name: data
+          mountPath: /var/lib/rabbitmq
+        env:
+        - name: RABBITMQ_DEFAULT_USER
+          valueFrom:
+            secretKeyRef:
+              name: broker-auth
+              key: RABBITMQ_DEFAULT_USER
+        - name: RABBITMQ_DEFAULT_PASS
+          valueFrom:
+            secretKeyRef:
+              name: broker-auth
+              key: RABBITMQ_DEFAULT_PASS
+        - name: RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS
+          value: +S 2:2
+  serviceName: rabbitmq
+  volumeClaimTemplates:
+  - metadata:
+      name: data
+    spec:
+      storageClassName: local-path
+      accessModes:
+      - ReadWriteOnce
+      resources:
+        requests:
+          storage: 1Gi

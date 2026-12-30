@@ -1,0 +1,33 @@
+name: HW8 Promote tested images
+on:
+  push:
+    branches: [hw8]
+    paths: ['БР1.2/Мохаджер Али реза/homeworks/hw8/cd/release.json']
+permissions:
+  contents: read
+  packages: read
+jobs:
+  plan:
+    if: github.repository == 'alirzw-mhjr/ITMO-ACS-Backend-2026-A'
+    runs-on: ubuntu-latest
+    outputs:
+      images: ${{ steps.plan.outputs.images }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - id: plan
+        run: |
+          file='БР1.2/Мохаджер Али реза/homeworks/hw8/cd/release.json'
+          jq -e 'type=="array" and length>0 and length<=6 and all(.[];test("^ghcr[.]io/alirzw-mhjr/carpetshop-((identity|catalog|cart|order|review)-service|api-gateway)@sha256:[0-9a-f]{64}$"))' "$file"
+          echo "images=$(jq -c . "$file")" >> "$GITHUB_OUTPUT"
+          jq -r '.[] | "- "+.' "$file" >> "$GITHUB_STEP_SUMMARY"
+  promote:
+    needs: plan
+    uses: ./.github/workflows/hw8-cd.yml
+    with:
+      images: ${{ needs.plan.outputs.images }}
+    secrets:
+      SSH_HOST: ${{ secrets.SSH_HOST }}
+      SSH_USER: ${{ secrets.SSH_USER }}
+      SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
