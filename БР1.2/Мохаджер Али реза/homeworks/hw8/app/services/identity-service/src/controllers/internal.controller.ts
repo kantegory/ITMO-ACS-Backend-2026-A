@@ -1,4 +1,4 @@
-import { Get, Head, NotFoundError, Param, UseBefore } from 'routing-controllers';
+import { Get, Head, OnUndefined, NotFoundError, Param, UseBefore } from 'routing-controllers';
 import { JsonController } from 'routing-controllers';
 
 import dataSource from '../config/data-source';
@@ -18,6 +18,7 @@ class InternalController {
         return user;
     }
 
+    @OnUndefined(200)
     @Head('/users/:userId/exists')
     @UseBefore(serviceKey)
     async userExists(@Param('userId') userId: number) {
