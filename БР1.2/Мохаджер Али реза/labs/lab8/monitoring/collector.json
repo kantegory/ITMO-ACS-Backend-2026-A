@@ -1,0 +1,417 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "apiVersion": "v1",
+      "kind": "ServiceAccount",
+      "metadata": {
+        "name": "lab8-metrics",
+        "namespace": "monitoring"
+      }
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "ClusterRole",
+      "metadata": {
+        "name": "lab8-metrics"
+      },
+      "rules": [
+        {
+          "apiGroups": [
+            ""
+          ],
+          "resources": [
+            "nodes/metrics"
+          ],
+          "verbs": [
+            "get"
+          ]
+        },
+        {
+          "apiGroups": [
+            "metrics.k8s.io"
+          ],
+          "resources": [
+            "nodes"
+          ],
+          "verbs": [
+            "get"
+          ]
+        }
+      ]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "ClusterRoleBinding",
+      "metadata": {
+        "name": "lab8-metrics"
+      },
+      "roleRef": {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "ClusterRole",
+        "name": "lab8-metrics"
+      },
+      "subjects": [
+        {
+          "kind": "ServiceAccount",
+          "name": "lab8-metrics",
+          "namespace": "monitoring"
+        }
+      ]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "Role",
+      "metadata": {
+        "name": "lab8-metrics",
+        "namespace": "kube-system"
+      },
+      "rules": [
+        {
+          "apiGroups": [
+            "discovery.k8s.io"
+          ],
+          "resources": [
+            "endpointslices"
+          ],
+          "verbs": [
+            "list"
+          ]
+        }
+      ]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "RoleBinding",
+      "metadata": {
+        "name": "lab8-metrics",
+        "namespace": "kube-system"
+      },
+      "roleRef": {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "Role",
+        "name": "lab8-metrics"
+      },
+      "subjects": [
+        {
+          "kind": "ServiceAccount",
+          "name": "lab8-metrics",
+          "namespace": "monitoring"
+        }
+      ]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "Role",
+      "metadata": {
+        "name": "lab8-metrics",
+        "namespace": "carpetshop"
+      },
+      "rules": [
+        {
+          "apiGroups": [
+            ""
+          ],
+          "resources": [
+            "pods"
+          ],
+          "verbs": [
+            "list"
+          ]
+        },
+        {
+          "apiGroups": [
+            "apps"
+          ],
+          "resources": [
+            "deployments"
+          ],
+          "verbs": [
+            "list"
+          ]
+        },
+        {
+          "apiGroups": [
+            "autoscaling"
+          ],
+          "resources": [
+            "horizontalpodautoscalers"
+          ],
+          "verbs": [
+            "list"
+          ]
+        }
+      ]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "RoleBinding",
+      "metadata": {
+        "name": "lab8-metrics",
+        "namespace": "carpetshop"
+      },
+      "roleRef": {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "Role",
+        "name": "lab8-metrics"
+      },
+      "subjects": [
+        {
+          "kind": "ServiceAccount",
+          "name": "lab8-metrics",
+          "namespace": "monitoring"
+        }
+      ]
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+        "name": "lab8-metrics",
+        "namespace": "monitoring"
+      },
+      "data": {
+        "main.cjs": "// Single-node K3s. No application credentials or external dependencies.\nconst fs = require('node:fs'), https = require('node:https');\nconst sa = '/var/run/secrets/kubernetes.io/serviceaccount/';\nconst ca = fs.readFileSync(sa+'ca.crt');\nconst remote = 'http://lab8-write.monitoring.svc:9090/api/v1/write';\nfunction read(path, host='kubernetes.default.svc') {\n  return new Promise((resolve,reject)=>{\n    const token = fs.readFileSync(sa+'token','utf8');\n    const req=https.get('https://'+host+path,{ca,headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(6000)},r=>{\n      let s='';r.on('data',d=>s+=d);r.on('error',reject);\n      r.on('end',()=>r.statusCode===200?resolve(s):reject(Error(path+' '+r.statusCode)));\n    }); req.on('error',reject);\n  });\n}\nconst api=async path=>JSON.parse(await read(path));\n// Protobuf WriteRequest and raw Snappy literal blocks, no compression dictionary.\nconst cat=Buffer.concat;\nfunction uint(x){const a=[];while(x>=128){a.push((x%128)+128);x=Math.floor(x/128)}return Buffer.from([...a,x])}\nfunction field(id,v){const b=Buffer.from(v);return cat([uint(8*id+2),uint(b.length),b])}\nfunction series(labels,value,ts){\n  const tags=Object.keys(labels).sort().map(k=>field(1,cat([field(1,k),field(2,labels[k])])));\n  const sample=Buffer.alloc(10);sample[0]=9;sample.writeDoubleLE(value,1);sample[9]=16;\n  return field(1,cat([...tags,field(2,cat([sample,uint(ts)]))]));\n}\nfunction snappy(b){\n  const out=[uint(b.length)];\n  for(let i=0;i<b.length;i+=32768){\n    const piece=b.subarray(i,i+32768), n=piece.length-1;\n    out.push(n<60?Buffer.from([n*4]):Buffer.from([244,n&255,n>>8]),piece);\n  }\n  return cat(out);\n}\nasync function cycle(){\n const ts=Date.now(), points=[];\n function emit(name,tags,value){\n   if(!Number.isFinite(+value))throw Error(name);\n   points.push(series({__name__:name,job:'lab8',...tags},+value,ts));\n }\n let errors=0;\n async function collect(source,fn){\n   try{await fn();emit('lab8_source_up',{source},1)}\n   catch(e){errors++;console.error(source,e.message,e.cause?.code||'');emit('lab8_source_up',{source},0)}\n }\n const node=process.env.NODE;\n await collect('metrics-server',async()=>{\n   const {usage}=await api('/apis/metrics.k8s.io/v1beta1/nodes/'+node);\n   for(const [key,name] of [['cpu','cpu_cores'],['memory','memory_bytes']]){\n     const [,num,suffix]=usage[key].match(/^([\\d.]+)(\\w*)$/);\n     emit('lab8_node_'+name,{node},Number(num)*({'':1,n:1e-9,u:1e-6,m:.001,Ki:1024,Mi:1048576,Gi:1073741824}[suffix]));\n   }\n });\n const ns=['carpetshop','carpetshop-lab8'];\n await collect('cadvisor',async()=>{\n   const text=await read('/metrics/cadvisor',process.env.HOST_IP+':10250');\n   let count=0;\n   for(const line of text.split('\\n')){\n     const m=line.match(/^container_(cpu_usage_seconds_total|cpu_cfs_(?:throttled_seconds|throttled_periods|periods)_total|memory_working_set_bytes|oom_events_total)\\{([^}]+)\\} (\\S+)/);\n     if(!m)continue;\n     const t=Object.fromEntries([...m[2].matchAll(/(\\w+)=\"([^\"]*)\"/g)].map(x=>[x[1],x[2]]));\n     if(!ns.includes(t.namespace)||!t.pod||t.container||t.image||t.name||t.cpu&&t.cpu!=='total')continue;\n     emit('lab8_pod_'+m[1],{node,namespace:t.namespace,pod:t.pod},m[3]);count++;\n   }\n   if(!count)throw Error('missing pod metrics');\n });\n for(const namespace of ns)await collect(namespace,async()=>{\n   const base='/namespaces/'+namespace;\n   const {items}=await api('/api/v1'+base+'/pods');\n   for(const p of items){\n     const tags={namespace,pod:p.metadata.name};\n     const containers=p.status.containerStatuses||[];\n     emit('lab8_pod_ready',tags,Number(p.status.conditions?.some(x=>x.type==='Ready'&&x.status==='True')));\n     if(namespace==='carpetshop-lab8'){\n       for(const key of ['requests','limits']){\n         const r=p.spec.containers[0].resources[key];\n         emit('lab8_pod_cpu_'+key,tags,parseFloat(r.cpu)/1000);\n         emit('lab8_pod_memory_'+key,tags,parseFloat(r.memory)*1048576);\n       }\n     }\n     emit('lab8_pod_restarts_total',tags,containers.reduce((a,c)=>a+c.restartCount,0));\n     emit('lab8_pod_last_oomkilled',tags,Number(containers.some(c=>c.lastState?.terminated?.reason==='OOMKilled'||c.state?.terminated?.reason==='OOMKilled')));\n   }\n   for(const d of (await api('/apis/apps/v1'+base+'/deployments')).items){\n     const tags={namespace,deployment:d.metadata.name};\n     emit('lab8_replicas_ready',tags,d.status.readyReplicas||0);\n     emit('lab8_replicas_desired',tags,d.spec.replicas);\n   }\n   const hpas=(await api('/apis/autoscaling/v2'+base+'/horizontalpodautoscalers')).items;\n   emit('lab8_hpa_objects',{namespace},hpas.length);\n   for(const h of hpas){\n     const tags={namespace,hpa:h.metadata.name,deployment:h.spec.scaleTargetRef.name};\n     for(const key of ['current','desired','min','max']){\n       const value=(key==='max'||key==='min'?h.spec:h.status)?.[key+'Replicas'];\n       if(value!=null)emit('lab8_hpa_'+key+'_replicas',tags,value);\n     }\n   }\n });\n await collect('traefik',async()=>{\n   const slices=await api('/apis/discovery.k8s.io/v1/namespaces/kube-system/endpointslices?labelSelector=kubernetes.io%2Fservice-name%3Dtraefik');\n   const addr=slices.items.flatMap(s=>s.endpoints).find(e=>e.conditions?.ready)?.addresses[0];\n   if(!addr||!/^10\\.42\\.[0-9]+\\.[0-9]+$/.test(addr))throw Error('unexpected endpoint');\n   const res=await fetch('http://'+addr+':9100/metrics',{signal:AbortSignal.timeout(5000),redirect:'error'});\n   let found=0;\n   for(const l of (await res.text()).split('\\n')){\n     const m=l.match(/^traefik_service_(requests_total|request_duration_seconds_(?:bucket|sum|count))\\{([^}]+)\\} (\\S+)/);\n     if(!m)continue;\n     const t=Object.fromEntries([...m[2].matchAll(/(\\w+)=\"([^\"]*)\"/g)].map(x=>[x[1],x[2]]));\n     const namespace=ns.find(n=>t.service===n+'-api-gateway-80@kubernetes');\n     if(!namespace)continue;\n     const tags={namespace,method:t.method,code:t.code};\n     if(t.le)tags.le=t.le;\n     emit('lab8_http_'+m[1],tags,m[3]);found++;\n   }\n   if(!found)throw Error('no gateway metrics');\n });\n const res=await fetch(remote,{method:'POST',redirect:'error',signal:AbortSignal.timeout(6000),\n   headers:{'Content-Encoding':'snappy','Content-Type':'application/x-protobuf','X-Prometheus-Remote-Write-Version':'0.1.0'},body:snappy(cat(points))});\n if(!res.ok)throw Error('write '+res.status+' '+(await res.text()).slice(0,120));\n console.log(new Date().toISOString(),points.length,'samples',errors,'errors');\n}\nasync function tick(){try{await cycle()}catch(e){console.error(e.message,e.cause?.code||'')}setTimeout(tick,15000)}\ntick();\n"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "lab8-write",
+        "namespace": "monitoring"
+      },
+      "spec": {
+        "selector": {
+          "app": "alloy"
+        },
+        "ports": [
+          {
+            "port": 9090,
+            "targetPort": 9090
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "networking.k8s.io/v1",
+      "kind": "NetworkPolicy",
+      "metadata": {
+        "name": "lab8-write",
+        "namespace": "monitoring"
+      },
+      "spec": {
+        "podSelector": {
+          "matchLabels": {
+            "app": "alloy"
+          }
+        },
+        "policyTypes": [
+          "Ingress"
+        ],
+        "ingress": [
+          {
+            "from": [
+              {
+                "podSelector": {
+                  "matchLabels": {
+                    "app": "lab8-metrics"
+                  }
+                }
+              }
+            ],
+            "ports": [
+              {
+                "protocol": "TCP",
+                "port": 9090
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "networking.k8s.io/v1",
+      "kind": "NetworkPolicy",
+      "metadata": {
+        "name": "lab8-metrics",
+        "namespace": "monitoring"
+      },
+      "spec": {
+        "podSelector": {
+          "matchLabels": {
+            "app": "lab8-metrics"
+          }
+        },
+        "policyTypes": [
+          "Ingress"
+        ],
+        "ingress": []
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "lab8-metrics",
+        "namespace": "monitoring"
+      },
+      "spec": {
+        "replicas": 1,
+        "strategy": {
+          "type": "Recreate"
+        },
+        "selector": {
+          "matchLabels": {
+            "app": "lab8-metrics"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "lab8-metrics"
+            }
+          },
+          "spec": {
+            "serviceAccountName": "lab8-metrics",
+            "securityContext": {
+              "runAsNonRoot": true,
+              "runAsUser": 1000,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            },
+            "containers": [
+              {
+                "name": "collector",
+                "image": "ghcr.io/alirzw-mhjr/carpetshop-identity-service@sha256:72de7a8aa4c63641a75ef4cdc2791cdc6d94c51b3f4f6095667ecb386b9e6c6f",
+                "imagePullPolicy": "Never",
+                "command": [
+                  "node",
+                  "--max-old-space-size=48",
+                  "/metrics/main.cjs"
+                ],
+                "securityContext": {
+                  "allowPrivilegeEscalation": false,
+                  "readOnlyRootFilesystem": true,
+                  "capabilities": {
+                    "drop": [
+                      "ALL"
+                    ]
+                  }
+                },
+                "resources": {
+                  "requests": {
+                    "cpu": "15m",
+                    "memory": "64Mi"
+                  },
+                  "limits": {
+                    "cpu": "120m",
+                    "memory": "144Mi"
+                  }
+                },
+                "env": [
+                  {
+                    "name": "NODE",
+                    "valueFrom": {
+                      "fieldRef": {
+                        "fieldPath": "spec.nodeName"
+                      }
+                    }
+                  },
+                  {
+                    "name": "HOST_IP",
+                    "valueFrom": {
+                      "fieldRef": {
+                        "fieldPath": "status.hostIP"
+                      }
+                    }
+                  }
+                ],
+                "volumeMounts": [
+                  {
+                    "name": "code",
+                    "mountPath": "/metrics",
+                    "readOnly": true
+                  }
+                ]
+              }
+            ],
+            "volumes": [
+              {
+                "name": "code",
+                "configMap": {
+                  "name": "lab8-metrics"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "Role",
+      "metadata": {
+        "name": "lab8-metrics",
+        "namespace": "carpetshop-lab8"
+      },
+      "rules": [
+        {
+          "apiGroups": [
+            ""
+          ],
+          "resources": [
+            "pods"
+          ],
+          "verbs": [
+            "list"
+          ]
+        },
+        {
+          "apiGroups": [
+            "apps"
+          ],
+          "resources": [
+            "deployments"
+          ],
+          "verbs": [
+            "list"
+          ]
+        },
+        {
+          "apiGroups": [
+            "autoscaling"
+          ],
+          "resources": [
+            "horizontalpodautoscalers"
+          ],
+          "verbs": [
+            "list"
+          ]
+        }
+      ]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "RoleBinding",
+      "metadata": {
+        "name": "lab8-metrics",
+        "namespace": "carpetshop-lab8"
+      },
+      "roleRef": {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "Role",
+        "name": "lab8-metrics"
+      },
+      "subjects": [
+        {
+          "kind": "ServiceAccount",
+          "name": "lab8-metrics",
+          "namespace": "monitoring"
+        }
+      ]
+    }
+  ]
+}
