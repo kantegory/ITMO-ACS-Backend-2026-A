@@ -1,0 +1,329 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "apiVersion": "v1",
+      "kind": "Namespace",
+      "metadata": {
+        "name": "monitoring"
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "ServiceAccount",
+      "metadata": {
+        "name": "lr7",
+        "namespace": "monitoring"
+      }
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "Role",
+      "metadata": {
+        "name": "lr7",
+        "namespace": "carpetshop"
+      },
+      "rules": [
+        {
+          "apiGroups": [
+            ""
+          ],
+          "resources": [
+            "pods",
+            "pods/log"
+          ],
+          "verbs": [
+            "get",
+            "list",
+            "watch"
+          ]
+        }
+      ]
+    },
+    {
+      "apiVersion": "rbac.authorization.k8s.io/v1",
+      "kind": "RoleBinding",
+      "metadata": {
+        "name": "lr7",
+        "namespace": "carpetshop"
+      },
+      "roleRef": {
+        "apiGroup": "rbac.authorization.k8s.io",
+        "kind": "Role",
+        "name": "lr7"
+      },
+      "subjects": [
+        {
+          "kind": "ServiceAccount",
+          "name": "lr7",
+          "namespace": "monitoring"
+        }
+      ]
+    },
+    {
+      "apiVersion": "networking.k8s.io/v1",
+      "kind": "NetworkPolicy",
+      "metadata": {
+        "name": "lr7",
+        "namespace": "monitoring"
+      },
+      "spec": {
+        "podSelector": {
+          "matchLabels": {
+            "app": "alloy"
+          }
+        },
+        "policyTypes": [
+          "Ingress"
+        ],
+        "ingress": []
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "ConfigMap",
+      "metadata": {
+        "name": "lr7",
+        "namespace": "monitoring"
+      },
+      "data": {
+        "config.alloy": "discovery.kubernetes \"shop\" {\n  role = \"pod\"\n  namespaces {\n    names = [\"carpetshop\"]\n  }\n}\ndiscovery.relabel \"logs\" {\n  targets = discovery.kubernetes.shop.targets\n  rule {\n    source_labels = [\"__meta_kubernetes_pod_name\"]\n    target_label = \"pod\"\n  }\n  rule {\n    source_labels = [\"__meta_kubernetes_pod_container_name\"]\n    target_label = \"container\"\n  }\n  rule {\n    target_label = \"namespace\"\n    replacement = \"carpetshop\"\n  }\n}\nloki.source.kubernetes \"shop\" {\n  targets = discovery.relabel.logs.output\n  forward_to = [loki.write.local.receiver]\n}\nloki.write \"local\" {\n  endpoint {\n    url = \"http://127.0.0.1:3100/loki/api/v1/push\"\n  }\n}\nprometheus.exporter.blackbox \"health\" {\n  config = `modules:\n  http_ok:\n    prober: http\n    timeout: 4s\n    http:\n      preferred_ip_protocol: ip4\n      valid_status_codes: [200]`\n  target {\n    name = \"identity-service\"\n    address = \"http://identity-service.carpetshop.svc:3001/health\"\n    module = \"http_ok\"\n    labels = { service = \"identity-service\" }\n  }\n  target {\n    name = \"catalog-service\"\n    address = \"http://catalog-service.carpetshop.svc:3002/health\"\n    module = \"http_ok\"\n    labels = { service = \"catalog-service\" }\n  }\n  target {\n    name = \"cart-service\"\n    address = \"http://cart-service.carpetshop.svc:3003/health\"\n    module = \"http_ok\"\n    labels = { service = \"cart-service\" }\n  }\n  target {\n    name = \"order-service\"\n    address = \"http://order-service.carpetshop.svc:3004/health\"\n    module = \"http_ok\"\n    labels = { service = \"order-service\" }\n  }\n  target {\n    name = \"review-service\"\n    address = \"http://review-service.carpetshop.svc:3005/health\"\n    module = \"http_ok\"\n    labels = { service = \"review-service\" }\n  }\n}\nprometheus.scrape \"health\" {\n  targets = prometheus.exporter.blackbox.health.targets\n  scrape_interval = \"15s\"\n  forward_to = [prometheus.remote_write.local.receiver]\n}\nprometheus.remote_write \"local\" {\n  endpoint {\n    url = \"http://127.0.0.1:9090/api/v1/write\"\n  }\n}",
+        "loki.yaml": "auth_enabled: false\nserver:\n  http_listen_port: 3100\n  grpc_listen_port: 9096\ncommon:\n  instance_addr: 127.0.0.1\n  path_prefix: /loki\n  storage:\n    filesystem:\n      chunks_directory: /loki/chunks\n      rules_directory: /loki/rules\n  replication_factor: 1\n  ring:\n    kvstore:\n      store: inmemory\nschema_config:\n  configs:\n    - from: \"2024-01-01\"\n      store: tsdb\n      object_store: filesystem\n      schema: v13\n      index:\n        prefix: index_\n        period: 24h\ncompactor:\n  working_directory: /loki/compactor\n  retention_enabled: true\n  delete_request_store: filesystem\nlimits_config:\n  retention_period: 24h\nanalytics:\n  reporting_enabled: false",
+        "prom.yaml": "global: {scrape_interval: 15s}\nscrape_configs:\n- job_name: prometheus\n  static_configs: [{targets: [\"127.0.0.1:9090\"]}]",
+        "sources.yaml": "{\"apiVersion\":1,\"datasources\":[{\"name\":\"prometheus\",\"uid\":\"prometheus\",\"type\":\"prometheus\",\"access\":\"proxy\",\"url\":\"http://127.0.0.1:9090\",\"isDefault\":true},{\"name\":\"loki\",\"uid\":\"loki\",\"type\":\"loki\",\"access\":\"proxy\",\"url\":\"http://127.0.0.1:3100\",\"isDefault\":false}]}",
+        "provider.yaml": "apiVersion: 1\nproviders:\n- name: LR7\n  type: file\n  options: {path: /etc/lr7/dashboard}",
+        "shop.json": "{\"uid\":\"lr7\",\"title\":\"CarpetShop · K3s\",\"refresh\":\"15s\",\"schemaVersion\":39,\"time\":{\"from\":\"now-15m\",\"to\":\"now\"},\"panels\":[{\"id\":1,\"title\":\"Доступность /health\",\"type\":\"stat\",\"datasource\":{\"type\":\"prometheus\",\"uid\":\"prometheus\"},\"gridPos\":{\"x\":0,\"y\":0,\"w\":24,\"h\":5},\"targets\":[{\"refId\":\"A\",\"expr\":\"probe_success\",\"legendFormat\":\"{{service}}\"}]},{\"id\":2,\"title\":\"Время проверки, с\",\"type\":\"timeseries\",\"datasource\":{\"type\":\"prometheus\",\"uid\":\"prometheus\"},\"gridPos\":{\"x\":0,\"y\":5,\"w\":24,\"h\":8},\"targets\":[{\"refId\":\"A\",\"expr\":\"probe_duration_seconds\",\"legendFormat\":\"{{service}}\"}]},{\"id\":3,\"title\":\"Журнал контейнеров\",\"type\":\"logs\",\"datasource\":{\"type\":\"loki\",\"uid\":\"loki\"},\"gridPos\":{\"x\":0,\"y\":13,\"w\":24,\"h\":12},\"targets\":[{\"refId\":\"A\",\"expr\":\"{namespace=\\\"carpetshop\\\"}\",\"legendFormat\":\"{{service}}\"}]}]}"
+      }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "lr7",
+        "namespace": "monitoring"
+      },
+      "spec": {
+        "replicas": 1,
+        "strategy": {
+          "type": "Recreate"
+        },
+        "selector": {
+          "matchLabels": {
+            "app": "alloy"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "alloy"
+            }
+          },
+          "spec": {
+            "serviceAccountName": "lr7",
+            "securityContext": {
+              "fsGroup": 472
+            },
+            "containers": [
+              {
+                "name": "prometheus",
+                "image": "docker.io/prom/prometheus@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c",
+                "args": [
+                  "--config.file=/etc/lr7/prom.yaml",
+                  "--storage.tsdb.path=/prometheus",
+                  "--storage.tsdb.retention.time=24h",
+                  "--web.enable-remote-write-receiver"
+                ],
+                "resources": {
+                  "requests": {
+                    "cpu": "25m",
+                    "memory": "64Mi"
+                  },
+                  "limits": {
+                    "cpu": "400m",
+                    "memory": "240Mi"
+                  }
+                },
+                "volumeMounts": [
+                  {
+                    "name": "cfg",
+                    "mountPath": "/etc/lr7"
+                  },
+                  {
+                    "name": "prometheus",
+                    "mountPath": "/prometheus"
+                  }
+                ]
+              },
+              {
+                "name": "loki",
+                "image": "docker.io/grafana/loki@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e",
+                "args": [
+                  "-config.file=/etc/lr7/loki.yaml"
+                ],
+                "resources": {
+                  "requests": {
+                    "cpu": "25m",
+                    "memory": "64Mi"
+                  },
+                  "limits": {
+                    "cpu": "400m",
+                    "memory": "384Mi"
+                  }
+                },
+                "volumeMounts": [
+                  {
+                    "name": "cfg",
+                    "mountPath": "/etc/lr7"
+                  },
+                  {
+                    "name": "loki",
+                    "mountPath": "/loki"
+                  }
+                ]
+              },
+              {
+                "name": "alloy",
+                "image": "docker.io/grafana/alloy@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74",
+                "args": [
+                  "run",
+                  "--disable-reporting",
+                  "--storage.path=/data",
+                  "/etc/lr7/config.alloy"
+                ],
+                "resources": {
+                  "requests": {
+                    "cpu": "25m",
+                    "memory": "64Mi"
+                  },
+                  "limits": {
+                    "cpu": "400m",
+                    "memory": "256Mi"
+                  }
+                },
+                "volumeMounts": [
+                  {
+                    "name": "cfg",
+                    "mountPath": "/etc/lr7"
+                  },
+                  {
+                    "name": "alloy",
+                    "mountPath": "/data"
+                  }
+                ]
+              },
+              {
+                "name": "grafana",
+                "image": "docker.io/grafana/grafana@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7",
+                "args": [],
+                "resources": {
+                  "requests": {
+                    "cpu": "25m",
+                    "memory": "112Mi"
+                  },
+                  "limits": {
+                    "cpu": "400m",
+                    "memory": "368Mi"
+                  }
+                },
+                "volumeMounts": [
+                  {
+                    "name": "cfg",
+                    "mountPath": "/etc/lr7"
+                  },
+                  {
+                    "name": "grafana",
+                    "mountPath": "/var/lib/grafana"
+                  },
+                  {
+                    "name": "cfg",
+                    "subPath": "sources.yaml",
+                    "mountPath": "/etc/grafana/provisioning/datasources/lr7.yaml"
+                  },
+                  {
+                    "name": "cfg",
+                    "subPath": "provider.yaml",
+                    "mountPath": "/etc/grafana/provisioning/dashboards/lr7.yaml"
+                  }
+                ],
+                "env": [
+                  {
+                    "name": "GF_SECURITY_ADMIN_PASSWORD",
+                    "valueFrom": {
+                      "secretKeyRef": {
+                        "name": "grafana",
+                        "key": "password"
+                      }
+                    }
+                  },
+                  {
+                    "name": "GF_ANALYTICS_REPORTING_ENABLED",
+                    "value": "false"
+                  }
+                ]
+              }
+            ],
+            "volumes": [
+              {
+                "name": "cfg",
+                "configMap": {
+                  "name": "lr7",
+                  "items": [
+                    {
+                      "key": "config.alloy",
+                      "path": "config.alloy"
+                    },
+                    {
+                      "key": "loki.yaml",
+                      "path": "loki.yaml"
+                    },
+                    {
+                      "key": "prom.yaml",
+                      "path": "prom.yaml"
+                    },
+                    {
+                      "key": "sources.yaml",
+                      "path": "sources.yaml"
+                    },
+                    {
+                      "key": "provider.yaml",
+                      "path": "provider.yaml"
+                    },
+                    {
+                      "key": "shop.json",
+                      "path": "dashboard/shop.json"
+                    }
+                  ]
+                }
+              },
+              {
+                "name": "prometheus",
+                "emptyDir": {
+                  "sizeLimit": "1Gi"
+                }
+              },
+              {
+                "name": "loki",
+                "emptyDir": {
+                  "sizeLimit": "1Gi"
+                }
+              },
+              {
+                "name": "alloy",
+                "emptyDir": {
+                  "sizeLimit": "1Gi"
+                }
+              },
+              {
+                "name": "grafana",
+                "emptyDir": {
+                  "sizeLimit": "1Gi"
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
